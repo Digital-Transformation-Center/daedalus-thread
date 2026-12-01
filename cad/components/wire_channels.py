@@ -312,6 +312,36 @@ class WireChannelGenerator:
         channel_solid = Part.makeLoft(wires, True, True)
         return channel_solid, self._compute_inboard_path_length(path_pts)
 
+    @staticmethod
+    def _first_straight_end_x(waypoints_xy, fillet_radius=8.0):
+        """Returns the X coordinate where the initial +X straight segment ends before its fillet."""
+        if len(waypoints_xy) < 2:
+            return float(waypoints_xy[0][0])
+        p0, p1 = waypoints_xy[0], waypoints_xy[1]
+        x1 = float(p1[0])
+        if len(waypoints_xy) < 3 or fillet_radius <= 0.0:
+            return x1
+
+        p2 = waypoints_xy[2]
+        v_in = (p1[0] - p0[0], p1[1] - p0[1])
+        v_out = (p2[0] - p1[0], p2[1] - p1[1])
+        len_in = math.hypot(*v_in)
+        len_out = math.hypot(*v_out)
+        if len_in < 1e-6 or len_out < 1e-6:
+            return x1
+
+        u_in = (v_in[0] / len_in, v_in[1] / len_in)
+        u_out = (v_out[0] / len_out, v_out[1] / len_out)
+        dot = max(-1.0, min(1.0, u_in[0] * u_out[0] + u_in[1] * u_out[1]))
+        cross = u_in[0] * u_out[1] - u_in[1] * u_out[0]
+        if abs(cross) < 1e-6:
+            return x1
+
+        alpha = math.acos(dot)
+        trim_ideal = float(fillet_radius) * math.tan(alpha / 2.0)
+        trim = min(trim_ideal, 0.45 * len_in, 0.45 * len_out)
+        return x1 - trim * u_in[0]
+
     def _create_tapered_esc_entry(
         self,
         wing_geom,
@@ -322,16 +352,21 @@ class WireChannelGenerator:
         wire_thickness,
         recess_depth=1.8,
         z_c=None,
+        max_overlap_x=None,
     ):
         """Creates an individual tapered slot from the ESC bay down behind the clamshell shell.
 
         For x <= x_saddle_end, z_floor stays at z_bot + recess_depth so the motor mount
-        bottom shell is never cut. Behind x_saddle_end it emerges onto the bottom surface.
+        bottom shell is never cut. Behind x_saddle_end it emerges onto the bottom surface
+        and terminates strictly before the routed channel's first fillet arc begins.
         """
         x_start = float(x_esc_start)
         x_end = float(x_saddle_end)
-        x_taper_end = x_end + 5.0
-        x_overlap = x_end + 6.0
+        x_overlap = x_end + 3.5
+        if max_overlap_x is not None:
+            x_overlap = min(x_overlap, float(max_overlap_x))
+        x_overlap = max(x_end + 1.5, x_overlap)
+        x_taper_end = x_end + 0.72 * (x_overlap - x_end)
 
         zb_start, _ = wing_geom.get_surface_z(x_start, y_pos)
         z_ceil_esc = (
@@ -377,6 +412,168 @@ class WireChannelGenerator:
             )
         return Part.makeLoft(wires, True, True), (x_end - x_start)
 
+    @staticmethod
+    def resolve_root_exit_x(
+        root_exit_x,
+        esc_inboard_x,
+        channel_spacing=6.0,
+        lead_out_y=6.0,
+        servo_feed_xy=None,
+        esc_inboard_y=None,
+        esc_peg_offset=5.0,
+    ):
+        """Computes the effective root bus center X so ESC slots always route aft.
+
+        Ensures the forwardmost ESC exit sits at least 2 * lead_out_y aft of
+        esc_inboard_x so the +X lead-out clears the tapered ESC entry and turns
+        45 degrees aft-inboard without bending forward. When servo_feed_xy sits
+        inboard of the ESC exits and forward of the ESC descent, the servo moves
+        to the forward slot so the bus center aligns with esc_power instead.
+
+        Args:
+            root_exit_x: Nominal root bus center X coordinate (mm).
+            esc_inboard_x: Chordwise X where ESC slots exit the motor mount (mm).
+            channel_spacing: Chordwise center-to-center spacing at the root (mm).
+            lead_out_y: Straight +X lead-out length behind the motor mount (mm).
+            servo_feed_xy: Optional (x, y) of the servo wire feed-through hole (mm).
+            esc_inboard_y: Optional spanwise Y center of the motor mount (mm).
+            esc_peg_offset: Spanwise half-offset of ESC slots around clamping peg (mm).
+
+        Returns:
+            float: Effective root bus center X coordinate (mm).
+        """
+        spacing = float(channel_spacing)
+        min_esc_pwr_x = float(esc_inboard_x) + 2.0 * float(lead_out_y)
+        aft_mode_root_x = max(float(root_exit_x), min_esc_pwr_x + spacing)
+
+        if servo_feed_xy is not None and esc_inboard_y is not None:
+            sx, sy = float(servo_feed_xy[0]), float(servo_feed_xy[1])
+            esc_dat_y = float(esc_inboard_y) + float(esc_peg_offset)
+            if sy < esc_dat_y + spacing and sx < aft_mode_root_x + spacing:
+                # Fore-to-aft order is (servo, esc_power, esc_data); bus center is esc_power.
+                return max(float(root_exit_x), min_esc_pwr_x, sx + spacing)
+
+        return aft_mode_root_x
+
+    @classmethod
+    def plan_all_channel_routes(
+        cls,
+        servo_feed_xy,
+        esc_inboard_xy,
+        root_exit_x,
+        channel_spacing=6.0,
+        lead_out_y=6.0,
+        min_parallel_run=18.0,
+        esc_peg_offset=5.0,
+        y_root_out=-3.0,
+    ):
+        """Plans non-crossing 2D waypoints for ESC power, ESC data, and servo slots.
+
+        Automatically chooses fore-to-aft root exit order based on servo position
+        relative to the motor mount:
+        - (esc_power, esc_data, servo) when the servo is outboard of the ESC exits
+          or already aft of the ESC descent.
+        - (servo, esc_power, esc_data) when the servo feed-through hole sits
+          inboard of the motor mount and forward of the ESC descent.
+
+        When the servo is outboard of the ESC exits but its feed hole is forward
+        of the ESC diagonal, the servo jogs aft (+X) while still outboard of the
+        motor mount before descending toward the root.
+
+        Returns:
+            dict: Waypoints for each channel, effective_root_exit_x, and exit_order.
+        """
+        spacing = float(channel_spacing)
+        lead = float(lead_out_y)
+        esc_x, esc_y = float(esc_inboard_xy[0]), float(esc_inboard_xy[1])
+        sx, sy = float(servo_feed_xy[0]), float(servo_feed_xy[1])
+
+        esc_pwr_start = (esc_x, esc_y - float(esc_peg_offset))
+        esc_dat_start = (esc_x, esc_y + float(esc_peg_offset))
+
+        min_esc_pwr_x = esc_x + 2.0 * lead
+        aft_mode_root_x = max(float(root_exit_x), min_esc_pwr_x + spacing)
+        servo_inboard_and_fore = (
+            sy < esc_dat_start[1] + spacing and sx < aft_mode_root_x + spacing
+        )
+
+        if servo_inboard_and_fore:
+            effective_root_exit_x = max(float(root_exit_x), min_esc_pwr_x, sx + spacing)
+            x_srv = effective_root_exit_x - spacing
+            x_pwr = effective_root_exit_x
+            x_dat = effective_root_exit_x + spacing
+            exit_order = ("servo", "esc_power", "esc_data")
+        else:
+            effective_root_exit_x = aft_mode_root_x
+            x_pwr = effective_root_exit_x - spacing
+            x_dat = effective_root_exit_x
+            x_srv = effective_root_exit_x + spacing
+            exit_order = ("esc_power", "esc_data", "servo")
+
+        esc_pwr_waypoints = cls._plan_pcb_waypoints_xy(
+            esc_pwr_start,
+            x_pwr,
+            y_root_out=y_root_out,
+            lead_out_y=lead,
+            min_parallel_run=min_parallel_run,
+            lead_direction="+x",
+        )
+        esc_dat_waypoints = cls._plan_pcb_waypoints_xy(
+            esc_dat_start,
+            x_dat,
+            y_root_out=y_root_out,
+            lead_out_y=lead,
+            min_parallel_run=min_parallel_run,
+            lead_direction="+x",
+        )
+
+        # When servo is outboard of ESC data and moving aft (x_srv > sx), ensure
+        # its 45-deg diagonal stays at least min_diag_sep aft of esc_dat's turn.
+        esc_dat_lead_x = esc_dat_waypoints[1][0] if len(esc_dat_waypoints) > 1 else esc_x
+        esc_dat_diag_c = esc_dat_lead_x + esc_dat_start[1]
+        min_diag_sep = spacing * math.sqrt(2.0)
+        req_diag = esc_dat_diag_c + min_diag_sep
+        servo_lead_y = min(lead, max(0.0, 0.2 * sy))
+
+        if not servo_inboard_and_fore and x_srv > sx and (sx + sy) < req_diag:
+            # Jog straight aft (+X) at y = sy until clear of esc_dat's 45-deg turn
+            x_clear = min(x_srv, req_diag - sy)
+            tail = cls._plan_pcb_waypoints_xy(
+                (x_clear, sy),
+                x_srv,
+                y_root_out=y_root_out,
+                lead_out_y=0.0,
+                min_parallel_run=min_parallel_run,
+                lead_direction="-y",
+            )
+            servo_waypoints = [(sx, sy)] + tail
+        else:
+            effective_servo_lead = lead
+            if (
+                not servo_inboard_and_fore
+                and x_srv > sx
+                and (sx + (sy - servo_lead_y)) < req_diag
+            ):
+                effective_servo_lead = max(0.0, (sx + sy) - req_diag)
+            servo_waypoints = cls._plan_pcb_waypoints_xy(
+                (sx, sy),
+                x_srv,
+                y_root_out=y_root_out,
+                lead_out_y=effective_servo_lead,
+                min_parallel_run=min_parallel_run,
+                lead_direction="-y",
+            )
+
+        return {
+            "effective_root_exit_x": effective_root_exit_x,
+            "exit_order": exit_order,
+            "esc_pwr_start": esc_pwr_start,
+            "esc_dat_start": esc_dat_start,
+            "esc_pwr_waypoints": esc_pwr_waypoints,
+            "esc_dat_waypoints": esc_dat_waypoints,
+            "servo_waypoints": servo_waypoints,
+        }
+
     def create_all_channels(
         self,
         wing_geom,
@@ -400,42 +597,29 @@ class WireChannelGenerator:
     ):
         """Generates PCB-routed bottom-surface flat friction-fit slots exiting evenly at the root.
 
-        Exits are ordered fore-to-aft as (esc_power, esc_data, servo) to avoid crossings.
-        ESC power enters on the fuselage side (y_c - esc_peg_offset) and ESC data on the
-        outboard side (y_c + esc_peg_offset) of the clamshell clamping peg.
+        Exits are ordered to prevent crossings for both outboard and inboard servo
+        placements, and shift aft on short-chord wings so ESC channels never bend
+        forward toward the motor mount housing.
 
         Returns:
             tuple: (combined_cutter, lengths_dict)
         """
         y_root_out = -3.0
-
-        esc_pwr_start = (esc_inboard_xy[0], esc_inboard_xy[1] - esc_peg_offset)
-        esc_dat_start = (esc_inboard_xy[0], esc_inboard_xy[1] + esc_peg_offset)
-
-        esc_pwr_waypoints = self._plan_pcb_waypoints_xy(
-            esc_pwr_start,
-            root_exit_x - channel_spacing,
-            y_root_out=y_root_out,
+        plan = self.plan_all_channel_routes(
+            servo_feed_xy=servo_feed_xy,
+            esc_inboard_xy=esc_inboard_xy,
+            root_exit_x=root_exit_x,
+            channel_spacing=channel_spacing,
             lead_out_y=lead_out_y,
             min_parallel_run=min_parallel_run,
-            lead_direction="+x",
-        )
-        esc_dat_waypoints = self._plan_pcb_waypoints_xy(
-            esc_dat_start,
-            root_exit_x,
+            esc_peg_offset=esc_peg_offset,
             y_root_out=y_root_out,
-            lead_out_y=lead_out_y,
-            min_parallel_run=min_parallel_run,
-            lead_direction="+x",
         )
-        servo_waypoints = self._plan_pcb_waypoints_xy(
-            servo_feed_xy,
-            root_exit_x + channel_spacing,
-            y_root_out=y_root_out,
-            lead_out_y=lead_out_y,
-            min_parallel_run=min_parallel_run,
-            lead_direction="-y",
-        )
+        esc_pwr_start = plan["esc_pwr_start"]
+        esc_dat_start = plan["esc_dat_start"]
+        esc_pwr_waypoints = plan["esc_pwr_waypoints"]
+        esc_dat_waypoints = plan["esc_dat_waypoints"]
+        servo_waypoints = plan["servo_waypoints"]
 
         esc_pwr_ch, esc_pwr_len = self.create_routed_channel(
             wing_geom, esc_pwr_waypoints, esc_power_w, esc_power_t, fillet_radius=fillet_radius
@@ -446,6 +630,12 @@ class WireChannelGenerator:
 
         if esc_taper_start_x is not None:
             x_saddle_end = esc_inboard_xy[0] - 0.5
+            pwr_max_overlap = self._first_straight_end_x(
+                esc_pwr_waypoints, fillet_radius=fillet_radius
+            ) - 0.1
+            dat_max_overlap = self._first_straight_end_x(
+                esc_dat_waypoints, fillet_radius=fillet_radius
+            ) - 0.1
             pwr_taper, pwr_taper_len = self._create_tapered_esc_entry(
                 wing_geom,
                 esc_taper_start_x,
@@ -455,6 +645,7 @@ class WireChannelGenerator:
                 esc_power_t,
                 recess_depth=esc_recess_depth,
                 z_c=esc_z_c,
+                max_overlap_x=pwr_max_overlap,
             )
             dat_taper, dat_taper_len = self._create_tapered_esc_entry(
                 wing_geom,
@@ -465,6 +656,7 @@ class WireChannelGenerator:
                 esc_data_t,
                 recess_depth=esc_recess_depth,
                 z_c=esc_z_c,
+                max_overlap_x=dat_max_overlap,
             )
             esc_pwr_ch = esc_pwr_ch.fuse(pwr_taper)
             esc_dat_ch = esc_dat_ch.fuse(dat_taper)

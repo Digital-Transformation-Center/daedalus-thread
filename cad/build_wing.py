@@ -215,8 +215,22 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
     )
     wing_solid, aileron_solid = aileron_gen.build_aileron_and_cutters(raw_wing_solid)
 
-    # Root wire exit: 20 mm behind max airfoil thickness at Y = 0
-    root_exit_x = wing_geom.get_max_thickness_x(0.0) + 20.0
+    # 1. Wing Saddle Recess + Central ESC Bay + Removable 2-Piece Clamshell Motor Mount
+    motor_mount_gen = MotorMount(span_y=motor_span_y, protrusion=motor_protrusion)
+    raw_skin_solid = wing_solid
+    wing_saddle_cutter = motor_mount_gen.build_wing_saddle_cutter(wing_geom)
+    wing_solid = wing_solid.cut(wing_saddle_cutter)
+
+    motor_top_solid, motor_bot_solid, esc_wire_exit_xy, motor_info = (
+        motor_mount_gen.build_clamshell_brackets(wing_geom, raw_skin_solid, wing_solid)
+    )
+
+    # Root wire exit: 20 mm behind max airfoil thickness at Y = 0, shifted aft on
+    # short-chord wings so ESC channels never bend forward into the motor mount
+    nominal_root_exit_x = wing_geom.get_max_thickness_x(0.0) + 20.0
+    root_exit_x = WireChannelGenerator.resolve_root_exit_x(
+        nominal_root_exit_x, esc_wire_exit_xy[0]
+    )
 
     # Dynamic Servo Placement (top-surface side mount, clamped to cable reach)
     servo_pocket_gen = ServoPocket(servo_type=servo_type, tolerance=servo_tolerance)
@@ -240,21 +254,19 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
         chord_servo = wing_geom.get_chord_at(y_servo)
         x_servo = le_servo.x + (chord_servo * 0.50)
 
-    # 1. Wing Saddle Recess + Central ESC Bay + Removable 2-Piece Clamshell Motor Mount
-    motor_mount_gen = MotorMount(span_y=motor_span_y, protrusion=motor_protrusion)
-    raw_skin_solid = wing_solid
-    wing_saddle_cutter = motor_mount_gen.build_wing_saddle_cutter(wing_geom)
-    wing_solid = wing_solid.cut(wing_saddle_cutter)
-
-    motor_top_solid, motor_bot_solid, esc_wire_exit_xy, motor_info = (
-        motor_mount_gen.build_clamshell_brackets(wing_geom, raw_skin_solid, wing_solid)
-    )
-
     # 2. Top Side-Mounted Friction-Fit Servo Pocket + Feed-Through
     servo_cutter, snap_tabs, servo_feed_xy, servo_info = servo_pocket_gen.create_geometry(
         x_servo, y_servo, wing_geom
     )
     servo_ref_solid = servo_pocket_gen.build_nominal_servo(x_servo, y_servo, wing_geom)
+
+    # Re-resolve root exit X with the actual servo feed position so metadata matches routing
+    root_exit_x = WireChannelGenerator.resolve_root_exit_x(
+        nominal_root_exit_x,
+        esc_wire_exit_xy[0],
+        servo_feed_xy=servo_feed_xy,
+        esc_inboard_y=esc_wire_exit_xy[1],
+    )
 
     # 3. Bottom-Surface Press-Fit Keyhole Wire Channels
     wire_gen = WireChannelGenerator()
@@ -262,7 +274,7 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
         wing_geom=wing_geom,
         servo_feed_xy=servo_feed_xy,
         esc_inboard_xy=esc_wire_exit_xy,
-        root_exit_x=root_exit_x,
+        root_exit_x=nominal_root_exit_x,
         servo_wire_w=servo_pocket_gen.specs["wire_width"],
         servo_wire_t=servo_pocket_gen.specs["wire_thickness"],
         esc_taper_start_x=motor_info["esc_taper_start_x_mm"],
