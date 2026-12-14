@@ -1,0 +1,47 @@
+# -*- coding: utf-8 -*-
+"""Daedalus Thread: regenerate wing + Ranger clip mount assembly.
+
+Usage:
+  1. Open the wing document (cad/MBSE_Params.FCStd).
+  2. Macro -> Execute macro -> choose this file, or cad/assemble_wing_mount.py.
+  3. Edit MBSE_Params and re-run. WingRootForwardMM and WingRootDownMM
+     slide the wing on the clip (positive = forward toward the LE, and down).
+
+The frozen source cad/t1s-wing-bracket.FCStd is never modified.
+"""
+import os
+import sys
+
+import FreeCAD as App
+
+
+def _find_cad_dir():
+    """Resolves the repository cad/ directory from this macro's location."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if os.path.isfile(os.path.join(here, "assemble_wing_mount.py")):
+        return here
+    # FreeCAD may copy macros into the user macro folder; walk up for the repo.
+    cursor = here
+    for _ in range(8):
+        candidate = os.path.join(cursor, "cad")
+        if os.path.isfile(os.path.join(candidate, "assemble_wing_mount.py")):
+            return candidate
+        parent = os.path.dirname(cursor)
+        if parent == cursor:
+            break
+        cursor = parent
+    raise RuntimeError(
+        "Could not find cad/assemble_wing_mount.py. Run the macro from the "
+        "daedalus-thread/cad folder, or add that folder to FreeCAD's macro path."
+    )
+
+
+CAD_DIR = _find_cad_dir()
+if CAD_DIR not in sys.path:
+    sys.path.insert(0, CAD_DIR)
+
+import importlib
+import assemble_wing_mount
+
+importlib.reload(assemble_wing_mount)
+assemble_wing_mount.main()

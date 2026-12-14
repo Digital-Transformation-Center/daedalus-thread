@@ -43,6 +43,22 @@ export default defineConfig({
 					collapsed: true,
 					items: [
 						{ label: 'Project Phases', slug: 'roadmap/phases' },
+						{ label: 'Milestones', slug: 'roadmap/milestones' },
+					],
+				},
+				{
+					label: 'Guides',
+					collapsed: true,
+					items: [
+						{ label: 'Phase 1 Pipeline', slug: 'guides/phase-1-pipeline' },
+						{ label: 'Flight Test Log', slug: 'guides/flight-test-log' },
+					],
+				},
+				{
+					label: 'Downloads',
+					collapsed: true,
+					items: [
+						{ label: 'Open Source Assets', slug: 'downloads/open-source-assets' },
 					],
 				},
 				{

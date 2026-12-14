@@ -8,6 +8,141 @@ except ImportError:  # Allow pure-Python path-planning tests without FreeCAD
     App = None
     Part = None
 
+try:
+    from components.servo_model import compute_wire_boot_xy
+except ImportError:
+    from cad.components.servo_model import compute_wire_boot_xy
+
+# Vertical feed-through drop and connector slack reserved from the servo lead budget.
+SERVO_VERTICAL_WIRE_MARGIN_MM = 15.0
+
+
+def polyline_length_xy(points):
+    """Returns the planar length of an XY waypoint polyline.
+
+    Args:
+        points: Sequence of (x, y) waypoints.
+
+    Returns:
+        float: Polyline length (mm).
+    """
+    total = 0.0
+    for i in range(1, len(points)):
+        x0, y0 = points[i - 1][0], points[i - 1][1]
+        x1, y1 = points[i][0], points[i][1]
+        total += math.hypot(x1 - x0, y1 - y0)
+    return total
+
+
+def estimate_servo_wire_length_mm(
+    wing_geom,
+    y_servo,
+    root_exit_x,
+    esc_inboard_xy,
+    servo_specs,
+    chord_ratio=0.50,
+    vertical_margin_mm=SERVO_VERTICAL_WIRE_MARGIN_MM,
+    y_root_out=-3.0,
+    root_x_min=None,
+    root_x_max=None,
+):
+    """Estimates servo lead length for a candidate pocket center Y.
+
+    Plans the bottom-surface channel from the wire boot through the root exit,
+    then adds vertical_margin_mm for the feed-through drop and connector slack.
+
+    Args:
+        wing_geom: Object with get_le_position(y) and get_chord_at(y).
+        y_servo: Candidate servo center Y (mm).
+        root_exit_x: Nominal root bus center X (mm).
+        esc_inboard_xy: ESC wire exit (x, y) at the motor mount (mm).
+        servo_specs: SERVO_SPECS entry with wire_boot offsets.
+        chord_ratio: Chordwise pocket center as a fraction of local chord.
+        vertical_margin_mm: Extra length reserved for vertical routing (mm).
+        y_root_out: Root channel mouth Y (mm).
+        root_x_min: Optional cavity mouth forward X (mm).
+        root_x_max: Optional cavity mouth aft X (mm).
+
+    Returns:
+        float: Estimated wire length (mm).
+    """
+    y_servo = float(y_servo)
+    le = wing_geom.get_le_position(y_servo)
+    chord = wing_geom.get_chord_at(y_servo)
+    x_servo = le.x + chord * float(chord_ratio)
+    feed_x, feed_y = compute_wire_boot_xy(x_servo, y_servo, servo_specs)
+    plan = WireChannelGenerator.plan_all_channel_routes(
+        servo_feed_xy=(feed_x, feed_y),
+        esc_inboard_xy=esc_inboard_xy,
+        root_exit_x=root_exit_x,
+        y_root_out=y_root_out,
+        root_x_min=root_x_min,
+        root_x_max=root_x_max,
+    )
+    return polyline_length_xy(plan["servo_waypoints"]) + float(vertical_margin_mm)
+
+
+def clamp_servo_y_to_wire_reach(
+    wing_geom,
+    y_desired,
+    root_exit_x,
+    esc_inboard_xy,
+    servo_specs,
+    max_wire_length_mm,
+    chord_ratio=0.50,
+    vertical_margin_mm=SERVO_VERTICAL_WIRE_MARGIN_MM,
+    y_root_out=-3.0,
+    root_x_min=None,
+    root_x_max=None,
+):
+    """Finds the farthest inboard-or-equal Y whose planned lead fits the budget.
+
+    Args:
+        wing_geom: Object with get_le_position(y) and get_chord_at(y).
+        y_desired: Preferred servo center Y from aileron offset (mm).
+        root_exit_x: Nominal root bus center X (mm).
+        esc_inboard_xy: ESC wire exit (x, y) at the motor mount (mm).
+        servo_specs: SERVO_SPECS entry used for boot offsets and body size.
+        max_wire_length_mm: Lead-length budget (mm).
+        chord_ratio: Chordwise pocket center as a fraction of local chord.
+        vertical_margin_mm: Extra length reserved for vertical routing (mm).
+        y_root_out: Root channel mouth Y (mm).
+        root_x_min: Optional cavity mouth forward X (mm).
+        root_x_max: Optional cavity mouth aft X (mm).
+
+    Returns:
+        float: Clamped servo center Y (mm).
+    """
+    y_hi = max(0.0, float(y_desired))
+    budget = float(max_wire_length_mm)
+
+    def wire_len(y):
+        return estimate_servo_wire_length_mm(
+            wing_geom=wing_geom,
+            y_servo=y,
+            root_exit_x=root_exit_x,
+            esc_inboard_xy=esc_inboard_xy,
+            servo_specs=servo_specs,
+            chord_ratio=chord_ratio,
+            vertical_margin_mm=vertical_margin_mm,
+            y_root_out=y_root_out,
+            root_x_min=root_x_min,
+            root_x_max=root_x_max,
+        )
+
+    if wire_len(y_hi) <= budget:
+        return y_hi
+
+    y_lo = 0.0
+    # Prefer the largest Y that still fits; binary search in [0, y_desired].
+    for _ in range(24):
+        y_mid = 0.5 * (y_lo + y_hi)
+        if wire_len(y_mid) <= budget:
+            y_lo = y_mid
+        else:
+            y_hi = y_mid
+    return y_lo
+
 
 class WireChannelGenerator:
     """Generates lofted bottom-surface flat friction-fit slots for edge-on wire retention."""
@@ -455,6 +590,29 @@ class WireChannelGenerator:
 
         return aft_mode_root_x
 
+    @staticmethod
+    def _fit_root_exits(x_srv, x_pwr, x_dat, x_min, x_max, esc_floor):
+        """Slides the three root exits into [x_min, x_max].
+
+        ESC exits stay at or aft of esc_floor so their traces do not bend
+        forward into the motor mount. Returns the shifted (servo, power, data)
+        chordwise stations.
+        """
+        if x_min is None or x_max is None:
+            return (float(x_srv), float(x_pwr), float(x_dat))
+        x_srv, x_pwr, x_dat = float(x_srv), float(x_pwr), float(x_dat)
+        lo = min(x_srv, x_pwr, x_dat)
+        hi = max(x_srv, x_pwr, x_dat)
+        shift = 0.0
+        if hi > float(x_max):
+            shift -= hi - float(x_max)
+        if lo + shift < float(x_min):
+            shift += float(x_min) - (lo + shift)
+        esc_lo = min(x_pwr, x_dat)
+        if esc_lo + shift < float(esc_floor):
+            shift += float(esc_floor) - (esc_lo + shift)
+        return (x_srv + shift, x_pwr + shift, x_dat + shift)
+
     @classmethod
     def plan_all_channel_routes(
         cls,
@@ -466,6 +624,8 @@ class WireChannelGenerator:
         min_parallel_run=18.0,
         esc_peg_offset=5.0,
         y_root_out=-3.0,
+        root_x_min=None,
+        root_x_max=None,
     ):
         """Plans non-crossing 2D waypoints for ESC power, ESC data, and servo slots.
 
@@ -509,6 +669,14 @@ class WireChannelGenerator:
             x_dat = effective_root_exit_x
             x_srv = effective_root_exit_x + spacing
             exit_order = ("esc_power", "esc_data", "servo")
+
+        # The aft-clearance rule can park the motor data exit behind the cavity.
+        # Slide the group into the mouth without pulling an ESC trace forward of
+        # the motor lead-out.
+        x_srv, x_pwr, x_dat = cls._fit_root_exits(
+            x_srv, x_pwr, x_dat, root_x_min, root_x_max, min_esc_pwr_x
+        )
+        effective_root_exit_x = x_pwr if servo_inboard_and_fore else x_dat
 
         esc_pwr_waypoints = cls._plan_pcb_waypoints_xy(
             esc_pwr_start,
@@ -581,11 +749,11 @@ class WireChannelGenerator:
         esc_inboard_xy,
         root_exit_x,
         servo_wire_w=2.4,
-        servo_wire_t=0.6,
+        servo_wire_t=0.8,
         esc_power_w=3.2,
-        esc_power_t=1.4,
+        esc_power_t=2.0,
         esc_data_w=1.7,
-        esc_data_t=0.7,
+        esc_data_t=1.0,
         channel_spacing=6.0,
         fillet_radius=8.0,
         lead_out_y=6.0,
@@ -594,17 +762,23 @@ class WireChannelGenerator:
         esc_recess_depth=1.8,
         esc_z_c=None,
         esc_peg_offset=5.0,
+        y_root_out=-3.0,
+        root_x_min=None,
+        root_x_max=None,
     ):
         """Generates PCB-routed bottom-surface flat friction-fit slots exiting evenly at the root.
 
         Exits are ordered to prevent crossings for both outboard and inboard servo
         placements, and shift aft on short-chord wings so ESC channels never bend
-        forward toward the motor mount housing.
+        forward toward the motor mount housing. Callers may pass y_root_out so the
+        mouths open into a connector cavity just inboard of the root face.
+        Slot lateral widths default to 0.8 mm (servo), 2.0 mm (ESC power), and
+        1.0 mm (ESC data), matching the motor mount rear ports and fit-test plate.
 
         Returns:
             tuple: (combined_cutter, lengths_dict)
         """
-        y_root_out = -3.0
+        y_root_out = float(y_root_out)
         plan = self.plan_all_channel_routes(
             servo_feed_xy=servo_feed_xy,
             esc_inboard_xy=esc_inboard_xy,
@@ -614,6 +788,8 @@ class WireChannelGenerator:
             min_parallel_run=min_parallel_run,
             esc_peg_offset=esc_peg_offset,
             y_root_out=y_root_out,
+            root_x_min=root_x_min,
+            root_x_max=root_x_max,
         )
         esc_pwr_start = plan["esc_pwr_start"]
         esc_dat_start = plan["esc_dat_start"]
@@ -672,5 +848,8 @@ class WireChannelGenerator:
             "servo_channel_mm": round(servo_len, 2),
             "esc_power_channel_mm": round(esc_pwr_len, 2),
             "esc_data_channel_mm": round(esc_dat_len, 2),
+            "servo_root_x_mm": round(servo_waypoints[-1][0], 2),
+            "esc_power_root_x_mm": round(esc_pwr_waypoints[-1][0], 2),
+            "esc_data_root_x_mm": round(esc_dat_waypoints[-1][0], 2),
         }
         return combined, lengths

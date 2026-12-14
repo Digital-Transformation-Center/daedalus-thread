@@ -13,7 +13,7 @@ PROJECT_NAME = "Icarus-DT1"
 PROJECT_DESC = "Daedalus Thread Phase 1 - Aerodynamic Digital Thread Spine"
 
 
-def wait_for_server(base_url=DEFAULT_SERVER_URL, max_attempts=15, delay=2):
+def wait_for_server(base_url=DEFAULT_SERVER_URL, max_attempts=40, delay=3):
     """Waits for the SysML v2 API server to become ready."""
     print(f"Checking SysML v2 server health at: {base_url}")
     for attempt in range(1, max_attempts + 1):

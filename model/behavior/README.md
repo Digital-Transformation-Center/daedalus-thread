@@ -1,1 +1,1 @@
-State machines, flight modes, fail-safes
+State machines, flight modes, and failsafes. Phase 1 does not add behavior yet. The wing pipeline stops at geometry, mass, and the verification report.

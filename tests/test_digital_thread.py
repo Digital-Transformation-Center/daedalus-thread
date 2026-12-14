@@ -23,7 +23,7 @@ def test_end_to_end_pipeline(tmp_path):
 
 
 def test_end_to_end_mission_parameters_stl_export(tmp_path):
-    """Validates pipeline execution driven purely by the 5 mission parameters with STL output."""
+    """Validates the T1-S baseline pipeline, including printable sections and the mount."""
     output_dir = str(tmp_path / "test_mission_run")
 
     exit_code = run_pipeline(
@@ -32,11 +32,6 @@ def test_end_to_end_mission_parameters_stl_export(tmp_path):
         export_step=True,
         export_stl=True,
         output_dir=output_dir,
-        cruise_speed=18.0,
-        stall_speed=11.0,
-        payload_mass=1.2,
-        max_span=1800.0,
-        duration=30.0
     )
 
     assert exit_code == 0
@@ -70,6 +65,13 @@ def test_end_to_end_mission_parameters_stl_export(tmp_path):
     assert os.path.getsize(aileron_stl) > 0
     assert os.path.getsize(motor_top_stl) > 0
     assert os.path.getsize(motor_bot_stl) > 0
+
+    section_stls = [
+        name for name in os.listdir(output_dir) if name.startswith("wing_section_") and name.endswith(".stl")
+    ]
+    assert section_stls
+    assert os.path.getsize(os.path.join(output_dir, "mount_bracket.stl")) > 0
+    assert os.path.isfile(os.path.join(output_dir, "mount_interface.json"))
 
 
 def test_motor_mount_esc_cavity_and_skin_conformance():

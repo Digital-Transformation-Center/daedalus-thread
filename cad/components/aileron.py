@@ -1,7 +1,49 @@
 """Aileron generation with printed pin hinge geometry and boolean cutter."""
 import math
-import FreeCAD as App
-import Part
+
+try:
+    import FreeCAD as App
+    import Part
+except ImportError:  # Allow pure-Python span helpers without FreeCAD
+    App = None
+    Part = None
+
+# One-piece print limit along the aileron span (Y). Change this to raise the cap.
+AILERON_MAX_LENGTH_MM = 200.0
+
+
+def resolve_aileron_span(
+    start_ratio,
+    length_mm,
+    half_span_mm,
+    max_length_mm=AILERON_MAX_LENGTH_MM,
+):
+    """Resolves aileron start/end Y from a start ratio and length in mm.
+
+    Args:
+        start_ratio: Inboard station as a fraction of half-span (0-1).
+        length_mm: Requested aileron length along span (mm).
+        half_span_mm: Wing half-span (mm).
+        max_length_mm: Hard print-length cap (mm). Defaults to AILERON_MAX_LENGTH_MM.
+
+    Returns:
+        dict: y_start, y_end, length_mm, start_ratio, end_ratio.
+    """
+    half_span = float(half_span_mm)
+    if half_span <= 0.0:
+        raise ValueError("half_span_mm must be positive")
+    y_start = max(0.0, min(half_span, float(start_ratio) * half_span))
+    length = max(0.0, min(float(length_mm), float(max_length_mm)))
+    y_end = min(half_span, y_start + length)
+    length = y_end - y_start
+    return {
+        "y_start": y_start,
+        "y_end": y_end,
+        "length_mm": length,
+        "start_ratio": y_start / half_span,
+        "end_ratio": y_end / half_span,
+    }
+
 
 class AileronGenerator:
     """Generates the aileron solid and wing cutting tools with true 3D alignment."""
@@ -90,9 +132,12 @@ class AileronGenerator:
         wing_bay_cutter = Part.makeLoft([Part.Wire(w_cut_in), Part.Wire(w_cut_out)], True, True)
         wing_cutout = wing_solid.cut(wing_bay_cutter)
 
-        # 3. Lofted Hinge Bevel Cutters on Aileron leading edge
-        bevel_prism = self._create_bevel_cutter(p_in, p_out, cutter_h)
+        # 3. Leading-edge bevel so the aileron can deflect without binding.
+        bevel_prism = self._create_bevel_cutter()
         aileron_body = raw_aileron.cut(bevel_prism)
+        # A twisted bevel can split off a paper-thin sliver. Keep the airfoil solid.
+        if len(aileron_body.Solids) > 1:
+            aileron_body = max(aileron_body.Solids, key=lambda solid: solid.Volume)
 
         # 4. Generate Clean Interlocking Hinge Barrels with Toleranced Pockets & Pin Bore
         wing_with_hinges, aileron_with_hinges = self._add_pin_hinges(
@@ -101,40 +146,49 @@ class AileronGenerator:
 
         return wing_with_hinges, aileron_with_hinges
 
-    def _create_bevel_cutter(self, p_in, p_out, height):
-        """Creates lofted V-shaped cutter to relieve aileron leading edge for deflection."""
-        rad = math.radians(self.bevel_angle)
-        dx = (height / 2.0) * math.tan(rad)
+    def _create_bevel_cutter(self):
+        """Extrudes a short V wedge along the hinge to chamfer the leading edge.
 
-        w_in_1 = Part.makePolygon([
-            App.Vector(p_in.x, self.y_start - 3.0, p_in.z),
-            App.Vector(p_in.x + dx, self.y_start - 3.0, p_in.z + height / 2.0),
-            App.Vector(p_in.x - dx, self.y_start - 3.0, p_in.z + height / 2.0),
-            App.Vector(p_in.x, self.y_start - 3.0, p_in.z)
-        ])
-        w_out_1 = Part.makePolygon([
-            App.Vector(p_out.x, self.y_end + 3.0, p_out.z),
-            App.Vector(p_out.x + dx, self.y_end + 3.0, p_out.z + height / 2.0),
-            App.Vector(p_out.x - dx, self.y_end + 3.0, p_out.z + height / 2.0),
-            App.Vector(p_out.x, self.y_end + 3.0, p_out.z)
-        ])
-        top_bevel = Part.makeLoft([Part.Wire(w_in_1), Part.Wire(w_out_1)], True, True)
+        The wedge is a constant triangle swept along the hinge axis. It only
+        shaves the nose, and stays inside the hinge-barrel radius so the barrel
+        still merges into one solid. A Y-plane loft sized from the full
+        extraction box twisted across the trailing edge and left separated skins.
 
-        w_in_2 = Part.makePolygon([
-            App.Vector(p_in.x, self.y_start - 3.0, p_in.z),
-            App.Vector(p_in.x + dx, self.y_start - 3.0, p_in.z - height / 2.0),
-            App.Vector(p_in.x - dx, self.y_start - 3.0, p_in.z - height / 2.0),
-            App.Vector(p_in.x, self.y_start - 3.0, p_in.z)
-        ])
-        w_out_2 = Part.makePolygon([
-            App.Vector(p_out.x, self.y_end + 3.0, p_out.z),
-            App.Vector(p_out.x + dx, self.y_end + 3.0, p_out.z - height / 2.0),
-            App.Vector(p_out.x - dx, self.y_end + 3.0, p_out.z - height / 2.0),
-            App.Vector(p_out.x, self.y_end + 3.0, p_out.z)
-        ])
-        bot_bevel = Part.makeLoft([Part.Wire(w_in_2), Part.Wire(w_out_2)], True, True)
+        Returns:
+            Part.Shape: Solid bevel cutter.
+        """
+        margin = 2.0
+        p0 = self.get_hinge_point(self.y_start - margin)
+        p1 = self.get_hinge_point(self.y_end + margin)
+        span_vec = p1 - p0
+        length = span_vec.Length
+        direction = App.Vector(span_vec.x / length, span_vec.y / length, span_vec.z / length)
 
-        return top_bevel.fuse(bot_bevel)
+        # Aft axis is the chord direction with the hinge component removed.
+        aft = App.Vector(1.0, 0.0, 0.0)
+        aft = aft - direction * aft.dot(direction)
+        if aft.Length < 1e-6:
+            aft = App.Vector(0.0, 0.0, 1.0)
+        aft.normalize()
+        up = direction.cross(aft)
+        up.normalize()
+
+        chord_in = self.wg.get_chord_at(self.y_start)
+        chord_out = self.wg.get_chord_at(self.y_end)
+        min_chord = min(chord_in, chord_out)
+        # Stay inside the hinge barrel so the barrel still intersects the skin.
+        tab_radius = max(2.5, self.pin_dia + 0.9)
+        depth = max(0.8, 0.55 * tab_radius)
+        rise = max(
+            depth * math.tan(math.radians(self.bevel_angle)),
+            0.15 * min_chord,
+        )
+
+        apex = p0 - aft * 0.5
+        upper = p0 + aft * depth + up * rise
+        lower = p0 + aft * depth - up * rise
+        face = Part.Face(Part.Wire(Part.makePolygon([apex, upper, lower, apex])))
+        return face.extrude(direction * length)
 
     def _add_pin_hinges(self, wing_cutout, aileron_body, p_in, p_out):
         """Creates interlocking hinge barrels with radial/axial clearance pockets and full-span pin tunnel."""

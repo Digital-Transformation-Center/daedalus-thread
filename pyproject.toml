@@ -1,0 +1,21 @@
+[project]
+name = "daedalus-thread"
+version = "0.1.0"
+description = "Requirements-to-wing digital thread for the HeeWing T1-S Ranger."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.setuptools.packages.find]
+include = ["middleware*"]

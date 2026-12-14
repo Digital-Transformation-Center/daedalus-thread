@@ -16,7 +16,7 @@ class MotorMount:
         nose_corner_radius=3.0,
         hole_spacing_y=21.0,
         hole_spacing_z=12.0,
-        pilot_dia=1.25,
+        pilot_dia=2.0,
         screw_depth=6.0,
         saddle_length=44.0,
         saddle_half_width=14.0,
@@ -125,12 +125,15 @@ class MotorMount:
         x_esc_end,
         y_c,
         z_c,
-        esc_power_t=1.4,
+        esc_power_t=2.0,
         esc_power_w=3.2,
-        esc_data_t=0.7,
+        esc_data_t=1.0,
         esc_data_w=1.7,
     ):
         """Builds two individual rear ESC wall ports on opposite sides of the clamping peg.
+
+        esc_power_t (2.0 mm) and esc_data_t (1.0 mm) are the spanwise widths of
+        the motor power- and data-wire ports, matching WireChannelGenerator.
 
         The ports sit strictly above z_bot + recess_depth so the bottom shell stays intact.
         """
@@ -268,16 +271,17 @@ class MotorMount:
         return nose_block.fuse(wing_skin_shell)
 
     def _make_pilot_holes(self, x_face, y_c, z_c):
-        """Creates the 4 corner motor-plate pilot hole cutters."""
+        """Creates the 4 corner motor-PCB mounting hole cutters at pilot_dia."""
         dy = self.hole_spacing_y / 2.0
         dz = self.hole_spacing_z / 2.0
         x_dir = App.Vector(1, 0, 0)
+        hole_r = self.pilot_dia / 2.0
         pilot_holes = []
         for sy in (-1.0, 1.0):
             for sz in (-1.0, 1.0):
                 pilot_holes.append(
                     Part.makeCylinder(
-                        self.pilot_dia / 2.0,
+                        hole_r,
                         self.screw_depth + 0.5,
                         App.Vector(x_face - 0.5, y_c + sy * dy, z_c + sz * dz),
                         x_dir,
@@ -399,7 +403,7 @@ class MotorMount:
             App.Vector(x_peg, y_c, z_bot_peg_min + self.recess_depth),
             App.Vector(0, 0, 1),
         )
-        screw_r = 0.9
+        screw_r = self.pilot_dia / 2.0
         screw_clear = Part.makeCylinder(
             screw_r,
             (z_bot_peg_max + self.recess_depth + 1.5) - (z_bot_peg_min - 2.0),

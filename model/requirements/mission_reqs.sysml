@@ -4,7 +4,7 @@ package MissionRequirements {
     // Operational flight envelope requirements for Phase 1 (Icarus)
     requirement def StallSpeedReq {
         attribute maxStallSpeed : Real; // m/s
-        doc /* Aircraft stall speed must not exceed 11.0 m/s for hand-launch safety. */
+        doc /* Aircraft stall speed must not exceed 8.5 m/s on the T1-S baseline wing. */
     }
 
     requirement def CruiseSpeedReq {
@@ -34,26 +34,26 @@ package MissionRequirements {
 
     // Concrete mission requirement baseline for Phase 1
     requirement icarusStallReq : StallSpeedReq {
-        attribute :>> maxStallSpeed = 11.0;
+        attribute :>> maxStallSpeed = 8.5;
     }
 
     requirement icarusCruiseReq : CruiseSpeedReq {
-        attribute :>> minCruiseSpeed = 18.0;
+        attribute :>> minCruiseSpeed = 16.0;
     }
 
     requirement icarusPayloadReq : PayloadMassReq {
-        attribute :>> minPayloadMass = 1.2;
+        attribute :>> minPayloadMass = 0.08;
     }
 
     requirement icarusSpanReq : WingspanLimitReq {
-        attribute :>> maxWingspan = 1800.0;
+        attribute :>> maxWingspan = 1100.0;
     }
 
     requirement icarusWingMassReq : WingMassBudgetReq {
-        attribute :>> maxWingMass = 0.65;
+        attribute :>> maxWingMass = 0.28;
     }
 
     requirement icarusDurationReq : FlightDurationReq {
-        attribute :>> minFlightDuration = 30.0;
+        attribute :>> minFlightDuration = 20.0;
     }
 }

@@ -1,10 +1,45 @@
 """Unit and integration tests for Heewing T1S Ranger electronics CAD geometry."""
 import math
 import os
+from types import SimpleNamespace
+
 import pytest
 
-from cad.components.wire_channels import WireChannelGenerator
+from cad.components.wire_channels import (
+    WireChannelGenerator,
+    clamp_servo_y_to_wire_reach,
+    estimate_servo_wire_length_mm,
+)
 from middleware.bridge_cad import find_freecad_cmd, run_headless_cad
+
+
+class _FakeWingGeom:
+    """Minimal wing geometry for servo wire-reach helpers."""
+
+    def __init__(self, root_chord=150.0, tip_chord=90.0, half_span=250.0, sweep_le_x=0.0):
+        self.root_chord = float(root_chord)
+        self.tip_chord = float(tip_chord)
+        self.half_span = float(half_span)
+        self.sweep_le_x = float(sweep_le_x)
+
+    def get_chord_at(self, y):
+        t = max(0.0, min(1.0, float(y) / self.half_span))
+        return self.root_chord + t * (self.tip_chord - self.root_chord)
+
+    def get_le_position(self, y):
+        t = max(0.0, min(1.0, float(y) / self.half_span))
+        return SimpleNamespace(x=self.sweep_le_x + t * 20.0, y=float(y), z=0.0)
+
+
+# Span/boot fields used by the wire-reach estimator (mirrors HeeWing_FX5G).
+HEEWING_WIRE_SPECS = {
+    "body_length_x": 20.0,
+    "body_height_y": 20.2,
+    "wire_boot_side": "+x",
+    "wire_boot_len_y": 2.2,
+    "wire_boot_y_from_base": 7.0,
+    "max_wire_length": 200.0,
+}
 
 
 def test_pcb_wire_routing_planner():
@@ -63,6 +98,55 @@ def test_pcb_wire_routing_planner():
         # Final tangent points straight along -Y
         assert samples[-1][2] == pytest.approx(0.0, abs=1e-6)
         assert samples[-1][3] == pytest.approx(-1.0, abs=1e-6)
+
+
+def test_clamp_servo_y_pulls_inboard_for_wire_budget():
+    """Far candidate Y is pulled in until planned lead fits max_wire_length."""
+    wg = _FakeWingGeom()
+    esc_xy = (50.0, 87.5)
+    root_exit_x = 70.0
+    y_far = 220.0
+    far_len = estimate_servo_wire_length_mm(
+        wing_geom=wg,
+        y_servo=y_far,
+        root_exit_x=root_exit_x,
+        esc_inboard_xy=esc_xy,
+        servo_specs=HEEWING_WIRE_SPECS,
+    )
+    assert far_len > HEEWING_WIRE_SPECS["max_wire_length"]
+
+    y_clamped = clamp_servo_y_to_wire_reach(
+        wing_geom=wg,
+        y_desired=y_far,
+        root_exit_x=root_exit_x,
+        esc_inboard_xy=esc_xy,
+        servo_specs=HEEWING_WIRE_SPECS,
+        max_wire_length_mm=HEEWING_WIRE_SPECS["max_wire_length"],
+    )
+    assert y_clamped < y_far
+    clamped_len = estimate_servo_wire_length_mm(
+        wing_geom=wg,
+        y_servo=y_clamped,
+        root_exit_x=root_exit_x,
+        esc_inboard_xy=esc_xy,
+        servo_specs=HEEWING_WIRE_SPECS,
+    )
+    assert clamped_len <= HEEWING_WIRE_SPECS["max_wire_length"] + 0.05
+
+
+def test_clamp_servo_y_keeps_short_reach_unchanged():
+    """Inboard candidate within the lead budget is left alone."""
+    wg = _FakeWingGeom()
+    y_near = 40.0
+    y_out = clamp_servo_y_to_wire_reach(
+        wing_geom=wg,
+        y_desired=y_near,
+        root_exit_x=70.0,
+        esc_inboard_xy=(50.0, 87.5),
+        servo_specs=HEEWING_WIRE_SPECS,
+        max_wire_length_mm=HEEWING_WIRE_SPECS["max_wire_length"],
+    )
+    assert y_out == pytest.approx(y_near)
 
 
 def test_short_chord_root_exit_shifts_aft():
@@ -222,7 +306,15 @@ def test_heewing_electronics_cad_generation(tmp_path):
     assert elec["wire_channels_mm"]["servo_channel_mm"] + 20.0 <= 200.0
     assert elec["wire_channels_mm"]["esc_power_channel_mm"] < 150.0
     assert elec["wire_channels_mm"]["esc_data_channel_mm"] < 150.0
-    assert elec["root_wire_exit_x_mm"] == pytest.approx(83.6, abs=1.0)
+
+    root_mount = res["root_mount"]
+    mouth = root_mount["cavity_mouth_wing"]
+    assert mouth["xmin"] <= elec["root_wire_exit_x_mm"] <= mouth["xmax"]
+    assert root_mount["spar_diameter_mm"] == pytest.approx(4.2, abs=0.05)
+    assert len(root_mount["insert_centers_wing_xz_mm"]) == 2
+    assert root_mount["cavity_depth_mm"] == pytest.approx(10.0, abs=0.05)
+    assert root_mount["cavity_top_skin_mm"] == pytest.approx(2.5, abs=0.05)
+    assert root_mount["cavity_z_ceiling_mm"] > root_mount["cavity_z_floor_mm"]
 
     expected_files = (
         "wing_assembly.step",
@@ -408,6 +500,17 @@ def test_servo_model_and_press_fit_cutout():
         "107.3, 157.5, info['floor_z_mm'], nominal.BoundBox.ZMax + 20.0, tolerance=0.0"
         "); "
         "assert wing_cut.common(sweep_0).Volume < 1e-3; "
+        "assert info['feed_width_mm'] == 6.4; "
+        "assert info['feed_height_mm'] == 4.4; "
+        "assert abs(info['feed_x_mm'] - (107.3 + 11.1)) < 0.05; "
+        "assert abs(info['feed_y_mm'] - (157.5 - 10.1 + 7.0)) < 0.05; "
+        "sx, sy = sp.model.get_spline_center_xy(107.3, 157.5); "
+        "assert abs(sy - (157.5 + 10.1 + 3.6 + 3.7)) < 1e-6; "
+        "zb, zt = wg.get_surface_z(info['feed_x_mm'], info['feed_y_mm']); "
+        "mid = App.Vector(info['feed_x_mm'], info['feed_y_mm'], 0.5 * (zb + zt)); "
+        "top = App.Vector(info['feed_x_mm'] + 2.2, info['feed_y_mm'], zt - 0.4); "
+        "assert not wing_cut.isInside(mid, 1e-6, True); "
+        "assert not wing_cut.isInside(top, 1e-6, True); "
         "print('SERVO_PRESS_FIT_OK')"
     )
     proc = subprocess.run([freecad_cmd, "-c", check_script], capture_output=True, text=True, check=True)

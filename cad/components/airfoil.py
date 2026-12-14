@@ -57,6 +57,21 @@ def create_profile_wire(raw_points, chord, offset_x, span_y, offset_z):
         )
         for p in raw_points
     ]
-    spline = Part.BSplineCurve()
-    spline.interpolate(pts)
-    return Part.Wire(spline.toShape())
+    # Drop an explicit closing repeat. A single closed interpolating spline
+    # piles its knots on that trailing-edge seam, and trimming the loft down
+    # to the aileron tessellates that face into thousands of triangles.
+    if (pts[0] - pts[-1]).Length < 1e-6:
+        pts = pts[:-1]
+    le_idx = min(range(len(pts)), key=lambda i: pts[i].x)
+    upper = pts[: le_idx + 1]
+    lower = pts[le_idx:]
+    upper_edge = Part.BSplineCurve()
+    upper_edge.interpolate(upper)
+    lower_edge = Part.BSplineCurve()
+    lower_edge.interpolate(lower)
+    edges = [upper_edge.toShape(), lower_edge.toShape()]
+    te_gap_start = edges[1].valueAt(edges[1].LastParameter)
+    te_gap_end = edges[0].valueAt(edges[0].FirstParameter)
+    if (te_gap_start - te_gap_end).Length > 1e-6:
+        edges.append(Part.makeLine(te_gap_start, te_gap_end))
+    return Part.Wire(edges)

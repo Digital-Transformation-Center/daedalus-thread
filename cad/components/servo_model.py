@@ -1,7 +1,12 @@
 """Parametric 3D FreeCAD model for HeeWing T1-S Ranger micro-servos."""
 import math
-import FreeCAD as App
-import Part
+
+try:
+    import FreeCAD as App
+    import Part
+except ImportError:  # Allow pure-Python geometry helpers without FreeCAD
+    App = None
+    Part = None
 
 # Nominal physical dimensions (mm) for supported side-mounted micro-servos.
 # HeeWing_FX5G represents the HeeWing FX-5G / FX-7G (7g metal-gear) sub-micro
@@ -18,21 +23,23 @@ SERVO_SPECS = {
         "ear_hole_span_x": 23.6,     # Center-to-center mounting hole distance
         "ear_hole_dia": 2.0,         # Mounting screw hole diameter
         "gear_cap_length_x": 10.4,   # Stepped upper gear housing length (X)
-        "gear_cap_height_y": 2.4,    # Stepped upper gear housing height (+Y)
+        "gear_cap_height_y": 3.4,    # Stepped upper gear housing height (+Y)
         "spline_x_offset": 5.0,      # Output shaft offset aft (+X) from body center
         "boss_dia": 8.4,             # Primary output gear boss diameter
-        "boss_protrusion_y": 2.6,    # Primary boss protrusion (+Y) beyond body_height_y
+        "boss_protrusion_y": 3.6,    # Primary boss protrusion (+Y) beyond body_height_y
         "aux_boss_dia": 4.8,         # Secondary gear-train boss diameter
         "aux_boss_x_offset": 0.8,    # Secondary boss X offset from body center
-        "aux_boss_protrusion_y": 2.0,# Secondary boss protrusion (+Y)
-        "spline_dia": 4.2,           # Output spline shaft diameter
-        "spline_protrusion_y": 3.2,  # Spline protrusion (+Y) beyond boss face
-        "wire_boot_w_x": 3.0,        # Wire strain-relief boot width (X)
+        "aux_boss_protrusion_y": 3.0,# Secondary boss protrusion (+Y)
+        "spline_dia": 6.0,           # Output spline shaft clearance diameter
+        "spline_protrusion_y": 3.7,  # Spline protrusion (+Y) beyond boss face
+        "wire_boot_side": "+x",      # Wire exit face ("+x" aft/right side, "-y" base)
+        "wire_boot_w_x": 3.0,        # Wire strain-relief boot width along exit face
         "wire_boot_h_z": 2.2,        # Wire strain-relief boot thickness (Z)
-        "wire_boot_len_y": 2.2,      # Wire boot protrusion (-Y) from base
-        "wire_boot_x_offset": -8.0,  # Wire boot X offset from body center (inboard-fore)
+        "wire_boot_len_y": 2.2,      # Wire boot protrusion outward from case wall
+        "wire_boot_x_offset": 11.1,  # Legacy X offset (kept in sync for callers)
+        "wire_boot_y_from_base": 7.0,# Wire boot center height from body base (-Y)
         "wire_width": 2.4,           # 3-pin ribbon wire width (mm)
-        "wire_thickness": 0.6,       # 3-pin ribbon wire thickness (mm)
+        "wire_thickness": 0.8,       # 3-pin ribbon wire slot width (mm)
         "max_wire_length": 200.0,    # Aileron lead length budget (mm, FX-7G-180)
     },
     "SG90": {
@@ -55,6 +62,7 @@ SERVO_SPECS = {
         "aux_boss_protrusion_y": 2.2,
         "spline_dia": 4.8,
         "spline_protrusion_y": 3.5,
+        "wire_boot_side": "-y",
         "wire_boot_w_x": 3.4,
         "wire_boot_h_z": 2.4,
         "wire_boot_len_y": 2.5,
@@ -64,6 +72,32 @@ SERVO_SPECS = {
         "max_wire_length": 200.0,
     },
 }
+
+
+def compute_wire_boot_xy(center_x, center_y, specs):
+    """Computes global (x, y) center of the wire exit boot from servo specs.
+
+    Args:
+        center_x: Chordwise servo center X (mm).
+        center_y: Spanwise servo center Y (mm).
+        specs: SERVO_SPECS entry dict.
+
+    Returns:
+        tuple[float, float]: Global (x, y) center of the wire exit boot.
+    """
+    side = specs.get("wire_boot_side", "-y")
+    boot_len = float(specs["wire_boot_len_y"])
+    if side == "+x":
+        wx = float(center_x) + 0.5 * float(specs["body_length_x"]) + 0.5 * boot_len
+        wy = (
+            float(center_y)
+            - 0.5 * float(specs["body_height_y"])
+            + float(specs["wire_boot_y_from_base"])
+        )
+        return wx, wy
+    wx = float(center_x) + float(specs["wire_boot_x_offset"])
+    wy = float(center_y) - 0.5 * float(specs["body_height_y"]) - 0.5 * boot_len
+    return wx, wy
 
 
 def _make_rounded_xy_prism(x_min, x_max, y_min, y_max, z_min, z_max, radius):
@@ -150,11 +184,8 @@ class ServoModel:
         return sx, sy
 
     def get_wire_boot_xy(self, center_x, center_y):
-        """Returns global (x, y) center of the inboard wire exit boot."""
-        s = self.specs
-        wx = center_x + s["wire_boot_x_offset"]
-        wy = center_y - s["body_height_y"] / 2.0 - s["wire_boot_len_y"] * 0.5
-        return wx, wy
+        """Returns global (x, y) center of the wire exit boot."""
+        return compute_wire_boot_xy(center_x, center_y, self.specs)
 
     def build_nominal_solid(self, center_x, center_y, floor_z):
         """Builds the clean nominal 3D FreeCAD solid of the side-mounted servo.
@@ -244,22 +275,38 @@ class ServoModel:
         )
         solid = solid.fuse(boss).fuse(aux_boss).fuse(spline)
 
-        # 5. Wire exit strain-relief boot at inboard bottom corner
+        # 5. Wire exit strain-relief boot (side or base depending on servo preset)
         y_bot_body = center_y - by / 2.0
-        boot = Part.makeBox(
-            s["wire_boot_w_x"],
-            s["wire_boot_len_y"] + 0.5,
-            s["wire_boot_h_z"],
-            App.Vector(
-                center_x + s["wire_boot_x_offset"] - s["wire_boot_w_x"] / 2.0,
-                y_bot_body - s["wire_boot_len_y"],
-                cz - s["wire_boot_h_z"] / 2.0,
-            ),
-        )
+        if s.get("wire_boot_side", "-y") == "+x":
+            x_right_body = center_x + bx / 2.0
+            boot_y_c = y_bot_body + s["wire_boot_y_from_base"]
+            boot = Part.makeBox(
+                s["wire_boot_len_y"] + 0.5,
+                s["wire_boot_w_x"],
+                s["wire_boot_h_z"],
+                App.Vector(
+                    x_right_body - 0.5,
+                    boot_y_c - s["wire_boot_w_x"] / 2.0,
+                    cz - s["wire_boot_h_z"] / 2.0,
+                ),
+            )
+        else:
+            boot = Part.makeBox(
+                s["wire_boot_w_x"],
+                s["wire_boot_len_y"] + 0.5,
+                s["wire_boot_h_z"],
+                App.Vector(
+                    center_x + s["wire_boot_x_offset"] - s["wire_boot_w_x"] / 2.0,
+                    y_bot_body - s["wire_boot_len_y"],
+                    cz - s["wire_boot_h_z"] / 2.0,
+                ),
+            )
         solid = solid.fuse(boot)
         return solid
 
-    def build_press_cutter_solid(self, center_x, center_y, floor_z, top_z, tolerance=0.12):
+    def build_press_cutter_solid(
+        self, center_x, center_y, floor_z, top_z, tolerance=0.12, spline_y_end=None
+    ):
         """Builds a zero-undercut press-in (-Z) cutter derived from the servo model.
 
         Every feature is expanded by `tolerance` per side for a fine friction fit
@@ -272,6 +319,8 @@ class ServoModel:
             floor_z: Bottom seating Z coordinate (mm).
             top_z: Upper Z bound above the local wing skin (mm).
             tolerance: Per-side friction-fit clearance (mm).
+            spline_y_end: Optional outboard Y limit for a flat-bottomed spline
+                clearance channel (e.g., flush with the outer arm-slot edge).
 
         Returns:
             Part.Shape: Solid boolean cutter for the wing surface.
@@ -343,29 +392,54 @@ class ServoModel:
             s["aux_boss_dia"] / 2.0 + tol,
             top_z,
         )
-        spline_cut = _make_y_cylinder_press_sweep(
-            spline_x,
-            y_top_body + s["boss_protrusion_y"] - 0.5,
-            s["spline_protrusion_y"] + 0.5 + tol,
-            cz,
-            s["spline_dia"] / 2.0 + tol,
-            top_z,
-        )
+        spline_y_start = y_top_body + s["boss_protrusion_y"] - 0.5
+        if spline_y_end is not None:
+            # Flat-bottomed shaft channel extending flush to the outer arm-slot edge.
+            shaft_w = s["spline_dia"] + 2.0 * tol
+            spline_cut = Part.makeBox(
+                shaft_w,
+                float(spline_y_end) - spline_y_start,
+                top_z - seat_z,
+                App.Vector(spline_x - shaft_w / 2.0, spline_y_start, seat_z),
+            )
+        else:
+            spline_cut = _make_y_cylinder_press_sweep(
+                spline_x,
+                spline_y_start,
+                s["spline_protrusion_y"] + 0.5 + tol,
+                cz,
+                s["spline_dia"] / 2.0 + tol,
+                top_z,
+            )
         cutter = cutter.fuse(boss_cut).fuse(aux_cut).fuse(spline_cut)
 
         # 5. Wire exit boot press-sweep (floor at boot bottom, swept up to top_z)
         y_bot_body = center_y - by / 2.0
         boot_z_min = cz - s["wire_boot_h_z"] / 2.0 - tol
-        boot_cut = Part.makeBox(
-            s["wire_boot_w_x"] + 2.0 * tol,
-            s["wire_boot_len_y"] + 0.5 + tol,
-            top_z - boot_z_min,
-            App.Vector(
-                center_x + s["wire_boot_x_offset"] - s["wire_boot_w_x"] / 2.0 - tol,
-                y_bot_body - s["wire_boot_len_y"] - tol,
-                boot_z_min,
-            ),
-        )
+        if s.get("wire_boot_side", "-y") == "+x":
+            x_right_body = center_x + bx / 2.0
+            boot_y_c = y_bot_body + s["wire_boot_y_from_base"]
+            boot_cut = Part.makeBox(
+                s["wire_boot_len_y"] + 0.5 + tol,
+                s["wire_boot_w_x"] + 2.0 * tol,
+                top_z - boot_z_min,
+                App.Vector(
+                    x_right_body - 0.5,
+                    boot_y_c - s["wire_boot_w_x"] / 2.0 - tol,
+                    boot_z_min,
+                ),
+            )
+        else:
+            boot_cut = Part.makeBox(
+                s["wire_boot_w_x"] + 2.0 * tol,
+                s["wire_boot_len_y"] + 0.5 + tol,
+                top_z - boot_z_min,
+                App.Vector(
+                    center_x + s["wire_boot_x_offset"] - s["wire_boot_w_x"] / 2.0 - tol,
+                    y_bot_body - s["wire_boot_len_y"] - tol,
+                    boot_z_min,
+                ),
+            )
         return cutter.fuse(boot_cut)
 
     def export_reference_step(self, step_path):

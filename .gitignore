@@ -1,3 +1,12 @@
 **/.venv
 **/__pycache__/
 **/*.pyc
+**/*.FCBak
+.pytest_cache/
+output/
+cad/output/
+cad/mount_bracket.step
+cad/mount_bracket.stl
+cad/mount_datums.step
+cad/mount_interface.json
+cad/t1s-wing-mount.FCStd

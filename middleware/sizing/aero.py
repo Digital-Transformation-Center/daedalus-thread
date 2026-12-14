@@ -9,11 +9,24 @@ import math
 from dataclasses import dataclass, asdict
 from typing import Dict, Any, Optional
 
+from middleware.sizing.platform import (
+    OVONIC_4S_1550_MASS_KG,
+    OVONIC_4S_1550_SPECIFIC_ENERGY_WH_KG,
+    T1S_AIRFOIL,
+    T1S_AIRFOIL_MAX_CL,
+    T1S_ASPECT_RATIO,
+    T1S_BASELINE_SPAN_MM,
+    T1S_CRUISE_MPS,
+    T1S_DURATION_MIN,
+    T1S_FUSELAGE_AVIONICS_KG,
+    T1S_PAYLOAD_KG,
+    T1S_SPAN_LIMIT_MM,
+    T1S_STALL_LIMIT_MPS,
+    T1S_TAPER_RATIO,
+    T1S_WING_HARDWARE_G,
+)
 from middleware.sizing.powertrain import (
     evaluate_powertrain,
-    calculate_cruise_power,
-    size_battery,
-    calculate_endurance,
     PowertrainMetrics,
 )
 
@@ -82,19 +95,23 @@ def estimate_wing_mass_kg(
 
 def size_wing(
     total_mass_kg: Optional[float] = None,
-    stall_speed_max_mps: float = 11.0,
-    cruise_speed_min_mps: float = 18.0,
-    span_limit_mm: float = 1800.0,
-    payload_mass_kg: float = 1.2,
-    flight_duration_min: float = 30.0,
-    airfoil_max_cl: float = 1.4,
-    airfoil_designation: str = "NACA 2412",
-    target_aspect_ratio: float = 8.0,
-    taper_ratio: float = 0.65,
+    stall_speed_max_mps: float = T1S_STALL_LIMIT_MPS,
+    cruise_speed_min_mps: float = T1S_CRUISE_MPS,
+    span_limit_mm: float = T1S_SPAN_LIMIT_MM,
+    payload_mass_kg: float = T1S_PAYLOAD_KG,
+    flight_duration_min: float = T1S_DURATION_MIN,
+    airfoil_max_cl: float = T1S_AIRFOIL_MAX_CL,
+    airfoil_designation: str = T1S_AIRFOIL,
+    target_aspect_ratio: float = T1S_ASPECT_RATIO,
+    taper_ratio: float = T1S_TAPER_RATIO,
     sweep_deg: float = 3.5,
     dihedral_deg: float = 2.0,
     air_density_kg_m3: float = 1.225,
-    cots_base_mass_kg: float = 0.42
+    cots_base_mass_kg: float = T1S_FUSELAGE_AVIONICS_KG,
+    target_span_mm: Optional[float] = T1S_BASELINE_SPAN_MM,
+    fixed_battery_mass_kg: Optional[float] = OVONIC_4S_1550_MASS_KG,
+    specific_energy_wh_kg: float = OVONIC_4S_1550_SPECIFIC_ENERGY_WH_KG,
+    hardware_mass_g: float = T1S_WING_HARDWARE_G,
 ) -> AeroSizingResult:
     """Sizes wing geometry and vehicle mass from mission parameters.
 
@@ -116,7 +133,11 @@ def size_wing(
         sweep_deg: Leading-edge sweep angle in degrees.
         dihedral_deg: Dihedral angle in degrees.
         air_density_kg_m3: Atmospheric air density in kg/m^3.
-        cots_base_mass_kg: Baseline mass of COTS fuselage, avionics, motor, and ESC.
+        cots_base_mass_kg: Fuselage, motors, ESCs, and receiver, excluding payload and battery.
+        target_span_mm: Desired wingspan. Clamped by span_limit_mm. None sizes span from area.
+        fixed_battery_mass_kg: Flight-pack mass. None lets the solver grow a pack for the duration target.
+        specific_energy_wh_kg: Pack energy density. Defaults to the Ovonic 4S 1550 mAh pack.
+        hardware_mass_g: Spar and servo mass included in the wing estimate.
 
     Returns:
         AeroSizingResult containing sized planform geometry, metrics, and mass breakdown.
@@ -134,35 +155,59 @@ def size_wing(
     if payload_mass_kg <= 0.0:
         raise ValueError("Payload mass must be positive.")
 
-    # 1. Vehicle mass convergence loop if total_mass_kg is not fixed
+    # 1. Vehicle mass convergence loop if total_mass_kg is not fixed.
+    # The Ovonic pack is fixed unless the caller explicitly asks the solver to size one.
     fixed_mass_mode = total_mass_kg is not None
-    m_vehicle = float(total_mass_kg) if fixed_mass_mode else (payload_mass_kg + cots_base_mass_kg + 0.8)
+    pack_is_fixed = fixed_battery_mass_kg is not None
+    batt_mass = float(fixed_battery_mass_kg) if pack_is_fixed else 0.35
+    wing_mass = 0.12
+    if fixed_mass_mode:
+        m_vehicle = float(total_mass_kg)
+    else:
+        m_vehicle = payload_mass_kg + cots_base_mass_kg + batt_mass + wing_mass
 
-    batt_mass = 0.35
-    wing_mass = 0.42
     pt_metrics: Optional[PowertrainMetrics] = None
     ld_ratio = 10.0
+    wing_area_m2 = 0.1
+    span_mm = float(span_limit_mm)
+    aspect_ratio = float(target_aspect_ratio)
+    root_chord_mm = 180.0
+    tip_chord_mm = 120.0
+    mean_chord_mm = 150.0
+    design_cl_cruise = 0.4
 
     max_iterations = 1 if fixed_mass_mode else 40
     tolerance_kg = 0.002
+    min_aspect_ratio = 3.2
 
     for _ in range(max_iterations):
-        # Minimum required wing area to meet stall speed limit (with 8% design margin)
-        min_area_m2 = (2.0 * m_vehicle * g) / (
-            air_density_kg_m3 * (stall_speed_max_mps ** 2.0) * airfoil_max_cl
-        )
-        wing_area_m2 = round(min_area_m2 * 1.08, 4)
+        if target_span_mm is not None:
+            span_mm = round(min(float(target_span_mm), float(span_limit_mm)), 1)
+            span_m = span_mm / 1000.0
+            aspect_ratio = float(target_aspect_ratio)
+            wing_area_m2 = (span_m ** 2.0) / aspect_ratio
+            # Drop aspect ratio (add chord) until the stall limit is met.
+            for _relax in range(12):
+                stall_now = math.sqrt(
+                    (2.0 * m_vehicle * g) / (air_density_kg_m3 * wing_area_m2 * airfoil_max_cl)
+                )
+                if stall_now <= stall_speed_max_mps or aspect_ratio <= min_aspect_ratio:
+                    break
+                aspect_ratio = max(min_aspect_ratio, aspect_ratio - 0.3)
+                wing_area_m2 = (span_m ** 2.0) / aspect_ratio
+            wing_area_m2 = round(wing_area_m2, 4)
+            aspect_ratio = round((span_m ** 2.0) / wing_area_m2, 2)
+        else:
+            # Minimum required wing area to meet stall speed limit (with 8% design margin)
+            min_area_m2 = (2.0 * m_vehicle * g) / (
+                air_density_kg_m3 * (stall_speed_max_mps ** 2.0) * airfoil_max_cl
+            )
+            wing_area_m2 = round(min_area_m2 * 1.08, 4)
+            span_from_ar_m = math.sqrt(wing_area_m2 * target_aspect_ratio)
+            span_mm = round(min(span_from_ar_m * 1000.0, span_limit_mm), 1)
+            span_m = span_mm / 1000.0
+            aspect_ratio = round((span_m ** 2.0) / wing_area_m2, 2)
 
-        # Wingspan constrained by span_limit_mm
-        span_from_ar_m = math.sqrt(wing_area_m2 * target_aspect_ratio)
-        span_from_ar_mm = span_from_ar_m * 1000.0
-        span_mm = round(min(span_from_ar_mm, span_limit_mm), 1)
-        span_m = span_mm / 1000.0
-
-        # Effective planform aspect ratio
-        aspect_ratio = round((span_m ** 2.0) / wing_area_m2, 2)
-
-        # Root and tip chords for linearly tapered wing
         mean_chord_m = wing_area_m2 / span_m
         root_chord_m = (2.0 * wing_area_m2) / (span_m * (1.0 + taper_ratio))
         tip_chord_m = root_chord_m * taper_ratio
@@ -170,40 +215,39 @@ def size_wing(
         tip_chord_mm = round(tip_chord_m * 1000.0, 1)
         mean_chord_mm = round(mean_chord_m * 1000.0, 1)
 
-        # Aerodynamic cruise lift coefficient and drag estimate
         design_cl_cruise = (2.0 * m_vehicle * g) / (
             air_density_kg_m3 * (cruise_speed_min_mps ** 2.0) * wing_area_m2
         )
         cd_parasitic = 0.026
         cd_induced = (design_cl_cruise ** 2.0) / (math.pi * aspect_ratio * 0.80)
         cd_total = cd_parasitic + cd_induced
-        ld_ratio = round(design_cl_cruise / cd_total, 2)
+        ld_ratio = round(design_cl_cruise / max(cd_total, 1e-6), 2)
 
-        # Powertrain and battery mass evaluation
         pt_metrics = evaluate_powertrain(
             total_mass_kg=m_vehicle,
             cruise_speed_mps=cruise_speed_min_mps,
             lift_to_drag_ratio=ld_ratio,
-            target_duration_min=flight_duration_min
+            target_duration_min=flight_duration_min,
+            battery_mass_kg=batt_mass if pack_is_fixed else 0.0,
+            specific_energy_wh_kg=specific_energy_wh_kg,
         )
-        batt_mass = pt_metrics.battery_mass_kg
+        if not pack_is_fixed:
+            batt_mass = pt_metrics.battery_mass_kg
 
-        # Wing structural mass estimation
         wing_mass = estimate_wing_mass_kg(
             span_mm=span_mm,
             root_chord_mm=root_chord_mm,
-            tip_chord_mm=tip_chord_mm
+            tip_chord_mm=tip_chord_mm,
+            hardware_mass_g=hardware_mass_g,
         )
 
         if fixed_mass_mode:
             break
 
-        # Updated all-up weight
         m_new = payload_mass_kg + batt_mass + wing_mass + cots_base_mass_kg
         if abs(m_new - m_vehicle) < tolerance_kg:
             m_vehicle = round(m_new, 3)
             break
-        # Damped update to avoid oscillations
         m_vehicle = 0.5 * m_vehicle + 0.5 * m_new
     else:
         if not fixed_mass_mode:

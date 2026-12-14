@@ -29,6 +29,8 @@ import components.servo_model as c_servo_model
 import components.servo_pocket as c_servo_pocket
 import components.motor_mount as c_motor_mount
 import components.wire_channels as c_wire_channels
+import components.root_interface as c_root_interface
+import components.root_mount as c_root_mount
 
 # Ensure modules are reloaded when macro is executed in an open FreeCAD session
 importlib.reload(c_airfoil)
@@ -38,13 +40,20 @@ importlib.reload(c_servo_model)
 importlib.reload(c_servo_pocket)
 importlib.reload(c_motor_mount)
 importlib.reload(c_wire_channels)
+importlib.reload(c_root_interface)
+importlib.reload(c_root_mount)
 
 load_airfoil_points = c_airfoil.load_airfoil_points
 WingGeometry = c_wing_body.WingGeometry
 AileronGenerator = c_aileron.AileronGenerator
+AILERON_MAX_LENGTH_MM = c_aileron.AILERON_MAX_LENGTH_MM
+resolve_aileron_span = c_aileron.resolve_aileron_span
 ServoPocket = c_servo_pocket.ServoPocket
 MotorMount = c_motor_mount.MotorMount
 WireChannelGenerator = c_wire_channels.WireChannelGenerator
+clamp_servo_y_to_wire_reach = c_wire_channels.clamp_servo_y_to_wire_reach
+RootInterface = c_root_interface.RootInterface
+RootMount = c_root_mount.RootMount
 
 
 def resolve_path(path_str):
@@ -70,11 +79,43 @@ def get_param(sheet, alias, default_val):
     return default_val
 
 
+def _migrate_aileron_length_param(sheet):
+    """Converts legacy AileronEndRatio on B8 into AileronLengthMM when needed."""
+    try:
+        length_val = sheet.get("AileronLengthMM")
+    except Exception:
+        length_val = None
+    if length_val is not None and str(length_val).strip() != "":
+        return
+
+    try:
+        end_ratio = sheet.get("AileronEndRatio")
+    except Exception:
+        end_ratio = None
+    length_mm = AILERON_MAX_LENGTH_MM
+    if end_ratio is not None and str(end_ratio).strip() != "":
+        start_ratio = float(get_param(sheet, "AileronStartRatio", 0.20))
+        try:
+            span = float(sheet.get("Span"))
+        except Exception:
+            span = 1400.0
+        half_span = 0.5 * span
+        length_mm = max(0.0, (float(end_ratio) - start_ratio) * half_span)
+        length_mm = min(length_mm, AILERON_MAX_LENGTH_MM)
+    try:
+        sheet.set("A8", "AileronLengthMM")
+        sheet.set("B8", str(round(length_mm, 3)))
+        sheet.setAlias("B8", "AileronLengthMM")
+    except Exception:
+        pass
+
+
 def update_spreadsheet_definitions(sheet):
     """Populates MBSE_Params spreadsheet with parameter rows if missing."""
+    _migrate_aileron_length_param(sheet)
     param_definitions = [
         ("A7", "AileronStartRatio", "B7", "AileronStartRatio", "0.20"),
-        ("A8", "AileronEndRatio", "B8", "AileronEndRatio", "0.70"),
+        ("A8", "AileronLengthMM", "B8", "AileronLengthMM", str(AILERON_MAX_LENGTH_MM)),
         ("A9", "AileronChordRatio", "B9", "AileronChordRatio", "0.25"),
         ("A10", "HingeGap", "B10", "HingeGap", "0.6"),
         ("A11", "HingeBevelAngle", "B11", "HingeBevelAngle", "35.0"),
@@ -85,6 +126,17 @@ def update_spreadsheet_definitions(sheet):
         ("A16", "MotorSpanY", "B16", "MotorSpanY", "87.5"),
         ("A17", "MotorProtrusion", "B17", "MotorProtrusion", "12.0"),
         ("A18", "ServoTolerance", "B18", "ServoTolerance", "0.12"),
+        ("A19", "SparXFromLE", "B19", "SparXFromLE", "45.0"),
+        ("A20", "SparZAboveChord", "B20", "SparZAboveChord", "0.0"),
+        ("A21", "SparInsertionDepth", "B21", "SparInsertionDepth", "40.0"),
+        ("A22", "BufferThickness", "B22", "BufferThickness", "8.0"),
+        # Positive values slide the wing forward (toward the LE) and down on the clip.
+        ("A23", "WingRootForwardMM", "B23", "WingRootForwardMM", "0.0"),
+        ("A24", "WingRootDownMM", "B24", "WingRootDownMM", "0.0"),
+        # Connector plug body. Width is chordwise (X), height is spanwise (Y).
+        # The vertical feed adds 0.2 mm per side; the spanwise slot stays ribbon-sized.
+        ("A25", "ServoConnectorWidthMM", "B25", "ServoConnectorWidthMM", "6.0"),
+        ("A26", "ServoConnectorHeightMM", "B26", "ServoConnectorHeightMM", "4.0"),
     ]
     for lbl_cell, lbl_val, val_cell, alias, val_str in param_definitions:
         try:
@@ -101,7 +153,27 @@ def update_spreadsheet_definitions(sheet):
             pass
 
 
-def generate_wing(params=None, output_dir=None, export_step=False, export_stl=False):
+def _normalize_param_keys(params):
+    """Accepts both short names and the middleware's *_mm names."""
+    aliases = (
+        ("span", "span_mm"),
+        ("root_chord", "root_chord_mm"),
+        ("tip_chord", "tip_chord_mm"),
+    )
+    for short_name, long_name in aliases:
+        if short_name not in params and long_name in params:
+            params[short_name] = params[long_name]
+    return params
+
+
+def generate_wing(
+    params=None,
+    output_dir=None,
+    export_step=False,
+    export_stl=False,
+    export_sections=False,
+    export_mount=False,
+):
     """Builds parametric wing with printed pin-hinge aileron and servo pocket.
 
     Args:
@@ -109,6 +181,8 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
         output_dir: Optional path to export generated CAD solids.
         export_step: Flag to export STEP geometry.
         export_stl: Flag to export STL meshes.
+        export_sections: Flag to export printable spanwise sections and joiners.
+        export_mount: Flag to export the derived T1-S root clip mount.
 
     Returns:
         dict: Mass properties and generation status.
@@ -120,7 +194,7 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
         doc = App.newDocument("Daedalus_Wing")
         headless = True
 
-    params = params or {}
+    params = _normalize_param_keys(params or {})
 
     # Read from spreadsheet if no explicit params provided
     if not params:
@@ -137,7 +211,9 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
                 "dihedral_deg": float(sheet.get("DihedralAngle")),
                 "airfoil_path": sheet.get("AirfoilPath"),
                 "aileron_start": get_param(sheet, "AileronStartRatio", 0.20),
-                "aileron_end": get_param(sheet, "AileronEndRatio", 0.70),
+                "aileron_length_mm": get_param(
+                    sheet, "AileronLengthMM", AILERON_MAX_LENGTH_MM
+                ),
                 "aileron_chord": get_param(sheet, "AileronChordRatio", 0.25),
                 "hinge_gap": get_param(sheet, "HingeGap", 0.6),
                 "bevel_angle": get_param(sheet, "HingeBevelAngle", 35.0),
@@ -148,6 +224,14 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
                 "servo_tolerance": get_param(sheet, "ServoTolerance", 0.12),
                 "motor_span_y": get_param(sheet, "MotorSpanY", 87.5),
                 "motor_protrusion": get_param(sheet, "MotorProtrusion", 12.0),
+                "spar_x_from_le": get_param(sheet, "SparXFromLE", 45.0),
+                "spar_z_above_chord": get_param(sheet, "SparZAboveChord", 0.0),
+                "spar_insertion_depth": get_param(sheet, "SparInsertionDepth", 40.0),
+                "buffer_thickness": get_param(sheet, "BufferThickness", 8.0),
+                "wing_root_forward_mm": get_param(sheet, "WingRootForwardMM", 0.0),
+                "wing_root_down_mm": get_param(sheet, "WingRootDownMM", 0.0),
+                "connector_width_mm": get_param(sheet, "ServoConnectorWidthMM", 6.0),
+                "connector_height_mm": get_param(sheet, "ServoConnectorHeightMM", 4.0),
             }
         else:
             # Fallback default parameters
@@ -159,7 +243,7 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
                 "dihedral_deg": 2.0,
                 "airfoil_path": "airfoils/NACA_2412.dat",
                 "aileron_start": 0.20,
-                "aileron_end": 0.70,
+                "aileron_length_mm": AILERON_MAX_LENGTH_MM,
                 "aileron_chord": 0.25,
                 "hinge_gap": 0.6,
                 "bevel_angle": 35.0,
@@ -170,6 +254,14 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
                 "servo_tolerance": 0.12,
                 "motor_span_y": 87.5,
                 "motor_protrusion": 12.0,
+                "spar_x_from_le": 45.0,
+                "spar_z_above_chord": 0.0,
+                "spar_insertion_depth": 40.0,
+                "buffer_thickness": 8.0,
+                "wing_root_forward_mm": 0.0,
+                "wing_root_down_mm": 0.0,
+                "connector_width_mm": 6.0,
+                "connector_height_mm": 4.0,
             }
 
     span = float(params.get("span", 1400.0))
@@ -187,7 +279,15 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
     raw_points = load_airfoil_points(airfoil_path)
 
     aileron_start = float(params.get("aileron_start", 0.20))
-    aileron_end = float(params.get("aileron_end", 0.70))
+    # Prefer length_mm; fall back to legacy end-ratio for older callers.
+    if "aileron_length_mm" in params:
+        aileron_length_mm = float(params["aileron_length_mm"])
+    elif "aileron_end" in params:
+        aileron_length_mm = (
+            float(params["aileron_end"]) - aileron_start
+        ) * (0.5 * span)
+    else:
+        aileron_length_mm = AILERON_MAX_LENGTH_MM
     aileron_chord = float(params.get("aileron_chord", 0.25))
     hinge_gap = float(params.get("hinge_gap", 0.6))
     bevel_angle = float(params.get("bevel_angle", 35.0))
@@ -199,9 +299,40 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
     servo_tolerance = float(params.get("servo_tolerance", 0.12))
     motor_span_y = float(params.get("motor_span_y", 87.5))
     motor_protrusion = float(params.get("motor_protrusion", 12.0))
+    spar_x_from_le = float(params.get("spar_x_from_le", 45.0))
+    spar_z_above_chord = float(params.get("spar_z_above_chord", 0.0))
+    spar_insertion_depth = float(params.get("spar_insertion_depth", 40.0))
+    buffer_thickness = float(params.get("buffer_thickness", 8.0))
+    wing_root_forward_mm = float(params.get("wing_root_forward_mm", 0.0))
+    wing_root_down_mm = float(params.get("wing_root_down_mm", 0.0))
+    connector_width_mm = float(params.get("connector_width_mm", 6.0))
+    connector_height_mm = float(params.get("connector_height_mm", 4.0))
+
+    root_iface = RootInterface(
+        spar_x_from_le=spar_x_from_le,
+        spar_z_above_chord=spar_z_above_chord,
+        spar_insertion_depth=spar_insertion_depth,
+        buffer_thickness=buffer_thickness,
+        wing_root_forward_mm=wing_root_forward_mm,
+        wing_root_down_mm=wing_root_down_mm,
+    )
+    from build_mount import measure_source_fastener_offsets
+
+    root_iface.insert_offsets = measure_source_fastener_offsets()
+    wire_exit_targets = root_iface.wire_exit_targets_wing()
+    cavity_root_exit_x = float(wire_exit_targets["root_exit_x"])
+    y_root_out = float(wire_exit_targets["y_root_out"])
 
     wing_geom = WingGeometry(span, root_chord, tip_chord, sweep_deg, dihedral_deg, raw_points)
     raw_wing_solid = wing_geom.build_solid(num_stations=2)
+
+    aileron_span = resolve_aileron_span(
+        start_ratio=aileron_start,
+        length_mm=aileron_length_mm,
+        half_span_mm=wing_geom.half_span,
+    )
+    aileron_start = aileron_span["start_ratio"]
+    aileron_end = aileron_span["end_ratio"]
 
     aileron_gen = AileronGenerator(
         wing_geom,
@@ -225,34 +356,52 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
         motor_mount_gen.build_clamshell_brackets(wing_geom, raw_skin_solid, wing_solid)
     )
 
-    # Root wire exit: 20 mm behind max airfoil thickness at Y = 0, shifted aft on
-    # short-chord wings so ESC channels never bend forward into the motor mount
-    nominal_root_exit_x = wing_geom.get_max_thickness_x(0.0) + 20.0
+    # Root wire exit: target the connector cavity mouth on the mount. Still run
+    # the aft-clearance resolver so ESC slots never bend forward into the motor
+    # mount, then clamp the bus center back inside the cavity if needed.
+    nominal_root_exit_x = cavity_root_exit_x
     root_exit_x = WireChannelGenerator.resolve_root_exit_x(
         nominal_root_exit_x, esc_wire_exit_xy[0]
     )
+    cavity_mouth = root_iface.cavity_mouth_wing_rect()
+    cavity_half = 0.5 * (cavity_mouth["xmax"] - cavity_mouth["xmin"]) - root_iface.channel_spacing
+    if cavity_half > 0.0:
+        cavity_center = 0.5 * (cavity_mouth["xmin"] + cavity_mouth["xmax"])
+        root_exit_x = max(
+            cavity_center - cavity_half,
+            min(cavity_center + cavity_half, root_exit_x),
+        )
 
     # Dynamic Servo Placement (top-surface side mount, clamped to cable reach)
-    servo_pocket_gen = ServoPocket(servo_type=servo_type, tolerance=servo_tolerance)
+    servo_pocket_gen = ServoPocket(
+        servo_type=servo_type,
+        tolerance=servo_tolerance,
+        connector_width_mm=connector_width_mm,
+        connector_height_mm=connector_height_mm,
+    )
     max_servo_wire = servo_pocket_gen.specs["max_wire_length"]
-    y_servo = (aileron_start + servo_span_offset_ratio * (aileron_end - aileron_start)) * wing_geom.half_span
+    y_servo_desired = (
+        aileron_start + servo_span_offset_ratio * (aileron_end - aileron_start)
+    ) * wing_geom.half_span
+    y_servo = clamp_servo_y_to_wire_reach(
+        wing_geom=wing_geom,
+        y_desired=y_servo_desired,
+        root_exit_x=root_exit_x,
+        esc_inboard_xy=esc_wire_exit_xy,
+        servo_specs=servo_pocket_gen.specs,
+        max_wire_length_mm=max_servo_wire,
+        y_root_out=y_root_out,
+        root_x_min=cavity_mouth["xmin"],
+        root_x_max=cavity_mouth["xmax"],
+    )
+    if abs(y_servo - y_servo_desired) > 0.05:
+        sys.stderr.write(
+            f"Notice: Clamping servo Y from {y_servo_desired:.1f} mm to {y_servo:.1f} mm "
+            f"to stay within {max_servo_wire:.0f} mm cable reach.\n"
+        )
     le_servo = wing_geom.get_le_position(y_servo)
     chord_servo = wing_geom.get_chord_at(y_servo)
     x_servo = le_servo.x + (chord_servo * 0.50)
-
-    # Reserve 15 mm for vertical feed-through drop and connector slack
-    vertical_margin = 15.0
-    planar_dist = math.hypot(x_servo - root_exit_x, y_servo)
-    if planar_dist + vertical_margin > max_servo_wire:
-        max_y = math.sqrt(max(0.0, (max_servo_wire - vertical_margin) ** 2 - (x_servo - root_exit_x) ** 2))
-        sys.stderr.write(
-            f"Notice: Clamping servo Y from {y_servo:.1f} mm to {max_y:.1f} mm "
-            f"to stay within {max_servo_wire:.0f} mm cable reach.\n"
-        )
-        y_servo = max_y
-        le_servo = wing_geom.get_le_position(y_servo)
-        chord_servo = wing_geom.get_chord_at(y_servo)
-        x_servo = le_servo.x + (chord_servo * 0.50)
 
     # 2. Top Side-Mounted Friction-Fit Servo Pocket + Feed-Through
     servo_cutter, snap_tabs, servo_feed_xy, servo_info = servo_pocket_gen.create_geometry(
@@ -267,19 +416,27 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
         servo_feed_xy=servo_feed_xy,
         esc_inboard_y=esc_wire_exit_xy[1],
     )
+    if cavity_half > 0.0:
+        root_exit_x = max(
+            cavity_center - cavity_half,
+            min(cavity_center + cavity_half, root_exit_x),
+        )
 
-    # 3. Bottom-Surface Press-Fit Keyhole Wire Channels
+    # 3. Bottom-Surface Press-Fit Keyhole Wire Channels into the connector cavity
     wire_gen = WireChannelGenerator()
     wire_cutter, channel_lengths = wire_gen.create_all_channels(
         wing_geom=wing_geom,
         servo_feed_xy=servo_feed_xy,
         esc_inboard_xy=esc_wire_exit_xy,
-        root_exit_x=nominal_root_exit_x,
+        root_exit_x=root_exit_x,
         servo_wire_w=servo_pocket_gen.specs["wire_width"],
         servo_wire_t=servo_pocket_gen.specs["wire_thickness"],
         esc_taper_start_x=motor_info["esc_taper_start_x_mm"],
         esc_recess_depth=motor_mount_gen.recess_depth,
         esc_z_c=motor_info["z_center_mm"],
+        y_root_out=y_root_out,
+        root_x_min=cavity_mouth["xmin"],
+        root_x_max=cavity_mouth["xmax"],
     )
 
     # Apply electronics pockets and bottom press-fit channels to wing
@@ -287,6 +444,10 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
     if snap_tabs is not None:
         wing_solid = wing_solid.fuse(snap_tabs)
     wing_solid = wing_solid.cut(wire_cutter)
+
+    # 4. Root spar bore + M2 heat-set insert pockets for the Ranger mount
+    root_mount_gen = RootMount(interface=root_iface)
+    wing_solid, root_mount_info = root_mount_gen.apply(wing_solid, wing_geom)
 
     # Add/Update Document Objects
     wing_obj = doc.getObject("MBSE_Parametric_Wing")
@@ -329,10 +490,10 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
     # Structural mass estimate for LW-PLA printed wing with 2 perimeters, infill,
     # plus carbon fiber spar and servo hardware allocation:
     # LW-PLA printed density ~0.000085 g/mm3 effective bulk density
-    # Dual wings + 2 servos (18g) + 6mm CF spar joiners (40g)
+    # Dual wings + two FX-5g servos and a 4 mm carbon spar (T1-S hardware).
     both_wings_solid_volume = total_half_volume_mm3 * 2.0
     printed_mass_g = both_wings_solid_volume * 0.000085
-    hardware_mass_g = 58.0
+    hardware_mass_g = 30.0
     total_wing_mass_kg = round((printed_mass_g + hardware_mass_g) / 1000.0, 3)
 
     if hasattr(wing_solid, "CenterOfGravity"):
@@ -365,6 +526,7 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
             "root_wire_exit_x_mm": round(root_exit_x, 2),
             "wire_channels_mm": channel_lengths,
         },
+        "root_mount": root_mount_info,
         "exported_files": []
     }
 
@@ -409,6 +571,31 @@ def generate_wing(params=None, output_dir=None, export_step=False, export_stl=Fa
             except Exception as e:
                 sys.stderr.write(f"Warning: Failed to export STL: {e}\n")
 
+        if export_sections or export_mount:
+            from export_printables import export_sections_and_mount
+
+            extra = export_sections_and_mount(
+                output_dir=output_dir,
+                export_sections=export_sections,
+                export_mount=export_mount,
+                wing_solid=wing_solid,
+                aileron_solid=aileron_solid,
+                wing_geom=wing_geom,
+                motor_y=motor_span_y,
+                servo_y=y_servo,
+                servo_specs=servo_pocket_gen.specs,
+                aileron_y_start=aileron_span["y_start"],
+                aileron_y_end=aileron_span["y_end"],
+                tab_count=tab_count,
+                aileron_chord_ratio=aileron_chord,
+                saddle_half_width=motor_mount_gen.saddle_half_width,
+                max_segment_mm=float(params.get("max_segment_mm", 200.0)),
+                root_interface=root_iface,
+            )
+            results["exported_files"].extend(extra.get("exported_files", []))
+            results["printable_sections"] = extra.get("sections")
+            results["root_mount_export"] = extra.get("mount")
+
     print("__CAD_RESULT_JSON__:" + json.dumps(results))
     return results
 
@@ -420,9 +607,14 @@ def parse_cli_args():
     parser.add_argument("--output-dir", type=str, help="Directory to save exported CAD models")
     parser.add_argument("--export-step", action="store_true", help="Export STEP file")
     parser.add_argument("--export-stl", action="store_true", help="Export STL file")
+    parser.add_argument("--export-sections", action="store_true", help="Export printable wing sections")
+    parser.add_argument("--export-mount", action="store_true", help="Export the T1-S root mount")
     parser.add_argument("--span", type=float, help="Wingspan in mm")
     parser.add_argument("--root-chord", type=float, help="Root chord in mm")
     parser.add_argument("--tip-chord", type=float, help="Tip chord in mm")
+    parser.add_argument("--spar-x-from-le", type=float, help="Spar station from root LE in mm")
+    parser.add_argument("--spar-z-above-chord", type=float, help="Spar Z above chord line in mm")
+    parser.add_argument("--buffer-thickness", type=float, help="Mount buffer thickness in mm")
 
     # In FreeCAD freecadcmd, extra arguments might precede our script
     args, unknown = parser.parse_known_args()
@@ -444,10 +636,18 @@ if __name__ == "__main__":
         input_params["root_chord"] = cli_args.root_chord
     if cli_args.tip_chord:
         input_params["tip_chord"] = cli_args.tip_chord
+    if cli_args.spar_x_from_le is not None:
+        input_params["spar_x_from_le"] = cli_args.spar_x_from_le
+    if cli_args.spar_z_above_chord is not None:
+        input_params["spar_z_above_chord"] = cli_args.spar_z_above_chord
+    if cli_args.buffer_thickness is not None:
+        input_params["buffer_thickness"] = cli_args.buffer_thickness
 
     generate_wing(
         params=input_params,
         output_dir=cli_args.output_dir,
         export_step=cli_args.export_step,
-        export_stl=cli_args.export_stl
+        export_stl=cli_args.export_stl,
+        export_sections=cli_args.export_sections,
+        export_mount=cli_args.export_mount,
     )

@@ -16,6 +16,7 @@ package AirframeArchitecture {
     part def WingAssembly {
         // Architectural constraints and budget allocations
         attribute maxSpanAllocation : Real; // mm
+        attribute baselineSpan : Real; // mm, Phase 1 Icarus wing
         attribute targetMassAllocation : Real; // kg
         attribute servoQuantity : Integer;
 
@@ -31,15 +32,16 @@ package AirframeArchitecture {
 
     // Concrete architectural instance for Icarus Phase 1 baseline
     part icarusWing : WingAssembly {
-        attribute :>> maxSpanAllocation = 1800.0;
-        attribute :>> targetMassAllocation = 0.65;
+        attribute :>> maxSpanAllocation = 1100.0;
+        attribute :>> baselineSpan = 800.0;
+        attribute :>> targetMassAllocation = 0.28;
         attribute :>> servoQuantity = 2;
 
         part :>> profile {
             attribute :>> designation = "NACA 2412";
             attribute :>> thicknessRatio = 0.12;
             attribute :>> camberRatio = 0.02;
-            attribute :>> maxCL = 1.4;
+            attribute :>> maxCL = 1.2;
         }
     }
 }

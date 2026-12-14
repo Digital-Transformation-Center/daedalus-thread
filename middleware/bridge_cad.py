@@ -52,6 +52,8 @@ def run_headless_cad(
     output_dir: Optional[str] = None,
     export_step: bool = False,
     export_stl: bool = False,
+    export_sections: bool = False,
+    export_mount: bool = False,
     mock: bool = False
 ) -> Dict[str, Any]:
     """Executes FreeCAD in headless mode to generate wing solids.
@@ -61,6 +63,8 @@ def run_headless_cad(
         output_dir: Target directory for exported CAD solids.
         export_step: Whether to export a STEP solid.
         export_stl: Whether to export an STL surface mesh.
+        export_sections: Whether to export printable spanwise sections.
+        export_mount: Whether to export the derived T1-S root mount.
         mock: If True, bypasses FreeCAD and returns analytical approximations.
 
     Returns:
@@ -71,7 +75,9 @@ def run_headless_cad(
     if mock or not freecad_path:
         if not mock:
             print("Notice: freecadcmd executable not found. Utilizing analytical CAD mock.")
-        return _mock_cad_properties(params, output_dir, export_step, export_stl)
+        return _mock_cad_properties(
+            params, output_dir, export_step, export_stl, export_sections, export_mount
+        )
 
     # Prepare command for freecadcmd
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -85,6 +91,10 @@ def run_headless_cad(
         args_list.append("--export-step")
     if export_stl:
         args_list.append("--export-stl")
+    if export_sections:
+        args_list.append("--export-sections")
+    if export_mount:
+        args_list.append("--export-mount")
 
     args_repr = repr(args_list)
     script_repr = repr(script_path)
@@ -104,7 +114,7 @@ def run_headless_cad(
             capture_output=True,
             text=True,
             check=True,
-            timeout=120
+            timeout=300
         )
         stdout = proc.stdout
 
@@ -128,7 +138,9 @@ def _mock_cad_properties(
     params: Dict[str, Any],
     output_dir: Optional[str] = None,
     export_step: bool = False,
-    export_stl: bool = False
+    export_stl: bool = False,
+    export_sections: bool = False,
+    export_mount: bool = False,
 ) -> Dict[str, Any]:
     """Generates synthetic CAD mass properties when FreeCAD is unavailable."""
     span = float(params.get("span_mm", 1400.0))
@@ -143,7 +155,7 @@ def _mock_cad_properties(
 
     both_volume = half_volume_mm3 * 2.0
     printed_mass_g = both_volume * 0.000085
-    hardware_mass_g = 58.0
+    hardware_mass_g = 30.0
     total_wing_mass_kg = round((printed_mass_g + hardware_mass_g) / 1000.0, 3)
 
     exported_files = []
@@ -158,10 +170,24 @@ def _mock_cad_properties(
             main_stl = os.path.join(output_dir, "wing_main.stl")
             aileron_stl = os.path.join(output_dir, "wing_aileron.stl")
             assembly_stl = os.path.join(output_dir, "wing_assembly.stl")
-            for p in (main_stl, aileron_stl, assembly_stl):
-                with open(p, "w", encoding="utf-8") as f:
-                    f.write("solid mock\nendsolid mock\n")
-                exported_files.append(p)
+            motor_top = os.path.join(output_dir, "motor_mount_top.stl")
+            motor_bot = os.path.join(output_dir, "motor_mount_bottom.stl")
+            for path in (main_stl, aileron_stl, assembly_stl, motor_top, motor_bot):
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write("solid mock\nendsolid mock\n")
+                exported_files.append(path)
+        if export_sections:
+            for name in ("wing_section_01.stl", "wing_aileron_01.stl", "wing_joiner_01.stl"):
+                path = os.path.join(output_dir, name)
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write("solid mock\nendsolid mock\n")
+                exported_files.append(path)
+        if export_mount:
+            for name in ("mount_bracket.stl", "mount_bracket.step", "mount_interface.json"):
+                path = os.path.join(output_dir, name)
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write("{}\n" if name.endswith(".json") else "solid mock\nendsolid mock\n")
+                exported_files.append(path)
 
     return {
         "status": "success",
