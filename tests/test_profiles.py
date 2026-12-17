@@ -34,5 +34,8 @@ def test_all_profiles_pass_with_mock_cad(tmp_path):
         with open(report_path, "r", encoding="utf-8") as handle:
             report = json.load(handle)
         assert report["overall_pass"] is True
-        assert os.path.isfile(os.path.join(tmp_path, wing_id, "wing_section_01.stl"))
-        assert os.path.isfile(os.path.join(tmp_path, wing_id, "mount_bracket.stl"))
+        for side in ("right", "left"):
+            side_dir = os.path.join(tmp_path, wing_id, side)
+            assert os.path.isfile(os.path.join(side_dir, "wing_section_01.stl"))
+            assert os.path.isfile(os.path.join(side_dir, "mount_bracket.stl"))
+            assert os.path.isfile(os.path.join(side_dir, "aileron_horn.stl"))

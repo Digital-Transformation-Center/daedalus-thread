@@ -18,7 +18,7 @@ FEATURE_MARGIN_MM = 8.0
 SOCKET_DEPTH_MM = 12.0
 SOCKET_WIDTH_MM = 12.0
 MIN_SKIN_MM = 1.8
-GLUE_CLEARANCE_MM = 0.2
+GLUE_CLEARANCE_MM = 0.1
 REBATE_MM = 0.6
 # Extra gap past the inboard socket face so joiners never enter the servo pocket.
 SERVO_JOINER_GAP_MM = 2.0

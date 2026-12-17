@@ -64,6 +64,7 @@ WING_AILERON_PREFIX = "Wing_Aileron_"
 WING_JOINER_PREFIX = "Wing_Joiner_"
 MONOLITH_WING = "MBSE_Parametric_Wing"
 MONOLITH_AILERON = "MBSE_Parametric_Aileron"
+HORN_OBJECT = "MBSE_Aileron_Horn"
 
 SECTION_COLORS = (
     (0.25, 0.55, 0.85),
@@ -73,6 +74,7 @@ SECTION_COLORS = (
 )
 AILERON_COLOR = (0.75, 0.30, 0.55)
 JOINER_COLOR = (0.90, 0.75, 0.20)
+HORN_COLOR = (0.95, 0.35, 0.20)
 
 
 def _set_display(obj, color, transparency=0, visible=True):
@@ -134,7 +136,7 @@ def _read_root_params(doc):
         return {
             "spar_x_from_le": 45.0,
             "spar_z_above_chord": 0.0,
-            "spar_insertion_depth": 40.0,
+            "spar_insertion_depth": 150.0,
             "buffer_thickness": 8.0,
             "wing_root_forward_mm": 0.0,
             "wing_root_down_mm": 0.0,
@@ -144,7 +146,7 @@ def _read_root_params(doc):
     return {
         "spar_x_from_le": float(get_param(sheet, "SparXFromLE", 45.0)),
         "spar_z_above_chord": float(get_param(sheet, "SparZAboveChord", 0.0)),
-        "spar_insertion_depth": float(get_param(sheet, "SparInsertionDepth", 40.0)),
+        "spar_insertion_depth": float(get_param(sheet, "SparInsertionDepth", 150.0)),
         "buffer_thickness": float(get_param(sheet, "BufferThickness", 8.0)),
         "wing_root_forward_mm": float(get_param(sheet, "WingRootForwardMM", 0.0)),
         "wing_root_down_mm": float(get_param(sheet, "WingRootDownMM", 0.0)),
@@ -197,7 +199,7 @@ def _read_wing_geom_params(doc):
 
 def _build_spar_rod_visual(iface):
     """Builds a translucent 4 mm rod through the clip and into the wing bore."""
-    rod_dia = max(0.5, iface.spar_diameter - 0.2)
+    rod_dia = 4.0
     y0 = -16.0
     length = 16.0 + iface.spar_insertion_depth
     seat_x, seat_z = iface.seat_origin_wing_xz()
@@ -242,7 +244,11 @@ def _apply_printable_sections(doc, wing_result, geom_params):
     if wing_obj is None or aileron_obj is None:
         raise RuntimeError("Wing or aileron solid missing after generate_wing")
 
-    wing_geom = _rebuild_wing_geometry(geom_params)
+    section_params = dict(geom_params)
+    section_params["sweep_deg"] = float(
+        wing_result.get("sweep_deg", geom_params["sweep_deg"])
+    )
+    wing_geom = _rebuild_wing_geometry(section_params)
     elec = wing_result.get("electronics", {})
     motor_y = float(elec.get("motor", {}).get("y_center_mm", geom_params["motor_span_y"]))
     servo_y = float(elec.get("servo", {}).get("y_center_mm", 0.0))
@@ -386,6 +392,10 @@ def assemble_wing_and_mount(fit_view=True):
     )
     _set_display(spar_obj, (0.15, 0.15, 0.15), transparency=40)
 
+    horn_obj = doc.getObject(HORN_OBJECT)
+    if horn_obj is not None:
+        _set_display(horn_obj, HORN_COLOR, transparency=0, visible=True)
+
     doc.recompute()
 
     if fit_view:
@@ -398,6 +408,7 @@ def assemble_wing_and_mount(fit_view=True):
 
     object_names = (
         [ASSEMBLY_MOUNT, ASSEMBLY_PLATE, ASSEMBLY_SPAR]
+        + ([HORN_OBJECT] if horn_obj is not None else [])
         + section_info["section_objects"]
         + section_info["aileron_objects"]
         + section_info["joiner_objects"]
@@ -426,10 +437,14 @@ def assemble_wing_and_mount(fit_view=True):
         "section_y_keep_mm": section_info["y_keep"],
         "section_objects": section_info["section_objects"],
         "joiner_objects": section_info["joiner_objects"],
+        "sweep_deg": wing_result.get("sweep_deg"),
+        "sweep_clamped": wing_result.get("sweep_clamped"),
     }))
     App.Console.PrintMessage(
         "Wing + mount assembly updated "
         f"(spar X={iface.spar_x_from_le:.1f} mm, "
+        f"sweep={wing_result.get('sweep_deg', geom_params['sweep_deg']):.2f} deg, "
+        f"clamped={wing_result.get('sweep_clamped', False)}, "
         f"root nudge forward={iface.wing_root_forward_mm:.1f} mm "
         f"down={iface.wing_root_down_mm:.1f} mm, clip face Y="
         f"{iface.y_clip_outboard:.1f} mm, span mirrored={iface.mirror_span}, "

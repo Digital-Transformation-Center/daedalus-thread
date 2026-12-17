@@ -56,15 +56,15 @@ class RootInterface:
 
     def __init__(
         self,
-        spar_diameter=4.2,
+        spar_diameter=4.4,
         spar_x_from_le=45.0,
         spar_z_above_chord=0.0,
-        spar_insertion_depth=40.0,
+        spar_insertion_depth=150.0,
         buffer_thickness=8.0,
         m2_clearance_dia=2.4,
         m2_counterbore_dia=4.2,
         m2_counterbore_depth=1.6,
-        insert_od=3.5,
+        insert_od=3.1,
         insert_depth=4.0,
         insert_offsets=None,
         cavity_x_min=None,
@@ -102,9 +102,11 @@ class RootInterface:
                 centered between the rear clip and the peg behind it. Both lie
                 on the clip centerline.
             cavity_x_min: Electronics cavity min X in bracket coordinates (mm).
-                Defaults to 3 mm past the forward 1.5 mm mounting hole.
+                Defaults to 3 mm past the forward electronics mounting hole
+                (originally 1.5 mm, enlarged to electronics_screw_dia = 2.0 mm).
             cavity_x_max: Electronics cavity max X in bracket coordinates (mm).
-                Defaults to 3 mm past the aft 1.5 mm mounting hole.
+                Defaults to 3 mm past the aft electronics mounting hole
+                (originally 1.5 mm, enlarged to electronics_screw_dia = 2.0 mm).
             cavity_z_min: Electronics cavity min Z in bracket coordinates (mm).
             cavity_z_max: Electronics cavity max Z in bracket coordinates (mm).
             cavity_height: Default mouth height when Z bounds are omitted (mm).
@@ -115,7 +117,9 @@ class RootInterface:
             mirror_span: Reflect the clip through the fuselage side so its exterior
                 face seats on the generated +Y wing.
             channel_spacing: Chordwise center-to-center spacing of root wire exits (mm).
-            electronics_screw_xy: Two (x, z) centers of the 1.5 mm interface screws.
+            electronics_screw_xy: Two (x, z) centers of the electronics interface
+                screws (originally 1.5 mm clip holes, enlarged to
+                electronics_screw_dia = 2.0 mm).
             electronics_screw_keepout: Solid boss radius around each electronics screw (mm).
             y_clip_outboard: Bracket Y of the clip face that seats on the wing root (mm).
             wing_root_forward_mm: Extra shift of the wing toward the leading edge
@@ -186,7 +190,10 @@ class RootInterface:
         return (min(xs) - radius - margin, max(xs) + radius + margin)
 
     def electronics_slot_center_xz(self):
-        """Returns the electronics-slot center, midway between the 1.5 mm screws.
+        """Returns the electronics-slot center, midway between the electronics screws.
+
+        The original 1.5 mm clip holes are enlarged to electronics_screw_dia
+        (2.0 mm).
 
         Returns:
             tuple: (x, z) in bracket coordinates (mm).

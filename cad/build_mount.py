@@ -215,6 +215,30 @@ def _extend_wing_face(clip, y_wing, out_sign, extension_mm):
     return extended.removeSplitter()
 
 
+def _drill_spar_bore(clip, iface):
+    """Re-drills the through-spar bore to iface.spar_diameter.
+
+    Args:
+        clip: Clip solid in bracket coordinates (after wing-face extension).
+        iface: RootInterface with spar_diameter and y_clip_outboard.
+
+    Returns:
+        Part.Shape: Clip with the through-spar bore re-drilled to
+        iface.spar_diameter.
+    """
+    y_min = min(float(iface.y_clip_outboard), 0.0) - 1.0
+    y_max = max(float(iface.y_clip_outboard), 0.0) + 1.0
+    length = y_max - y_min
+    radius = 0.5 * float(iface.spar_diameter)
+    bore = Part.makeCylinder(
+        radius,
+        length,
+        App.Vector(0.0, y_min, 0.0),
+        App.Vector(0.0, 1.0, 0.0),
+    )
+    return clip.cut(bore)
+
+
 def _drill_electronics_screws(clip, iface, y_wing_orig, out_sign, orig_depth_mm=5.0):
     """Expands the two electronics-interface screw holes to electronics_screw_dia.
 
@@ -367,6 +391,7 @@ def build_mount_solids(interface=None):
         clip_shape, y_wing_orig, out_sign, iface.wing_face_extension_mm
     )
     iface.y_clip_outboard = _wing_face_y(mount, plate_shape)
+    mount = _drill_spar_bore(mount, iface)
     mount = _drill_m2_fasteners(mount, iface)
     mount = _drill_electronics_screws(mount, iface, y_wing_orig, out_sign)
     datum_shape = None
@@ -391,7 +416,7 @@ def build_mount(interface=None, output_dir=None, export_stl=True, export_step=Tr
     Args:
         interface: Optional RootInterface overrides.
         output_dir: Directory for exports; defaults to SCRIPT_DIR.
-        export_stl: Whether to write mount_bracket.stl.
+        export_stl: Whether to write mount_bracket.stl under right/ and left/.
         export_step: Whether to write mount_bracket.step and mount_datums.step.
 
     Returns:
@@ -436,17 +461,22 @@ def build_mount(interface=None, output_dir=None, export_stl=True, export_step=Tr
 
     if export_stl:
         try:
-            import MeshPart
+            from export_printables import write_mirrored_stl_pair
 
-            stl_path = os.path.join(output_dir, "mount_bracket.stl")
-            mesh = MeshPart.meshFromShape(
-                Shape=printable,
-                LinearDeflection=0.05,
-                AngularDeflection=0.25,
-                Relative=False,
+            # The frozen clip faces the left wing. Reflecting it through the
+            # fuselage plane produces the right-wing clip. Mirroring that mesh
+            # writes the native left-wing clip with the same facets.
+            right_solid = _reflect_span(mount)
+            exported.extend(
+                write_mirrored_stl_pair(
+                    right_solid,
+                    output_dir,
+                    "mount_bracket.stl",
+                    LinearDeflection=0.05,
+                    AngularDeflection=0.25,
+                    Relative=False,
+                )
             )
-            mesh.write(stl_path)
-            exported.append(stl_path)
         except Exception as exc:
             sys.stderr.write(f"Warning: Failed to export mount STL: {exc}\n")
 

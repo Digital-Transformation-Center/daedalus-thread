@@ -8,6 +8,10 @@ except ImportError:  # Allow pure-Python geometry helpers without FreeCAD
     App = None
     Part = None
 
+# Extra downward (-Y) clearance on the mounting ear slots to ease support removal
+# while keeping the upper (+Y) locating face at the nominal servo height.
+DEFAULT_EAR_BOTTOM_CLEARANCE_MM = 1.0
+
 # Nominal physical dimensions (mm) for supported side-mounted micro-servos.
 # HeeWing_FX5G represents the HeeWing FX-5G / FX-7G (7g metal-gear) sub-micro
 # servo used in the HeeWing T1 / T1-S Ranger (ES9051 / ES9052MD footprint).
@@ -187,6 +191,44 @@ class ServoModel:
         """Returns global (x, y) center of the wire exit boot."""
         return compute_wire_boot_xy(center_x, center_y, self.specs)
 
+    def get_gear_housing_bounds(self, center_x, center_y, tolerance=0.12):
+        """Returns (x_min, x_max, y_start, y_end) for a unified gear-housing pocket.
+
+        Encloses the stepped gear cap, primary output boss, and secondary gear
+        boss in a single rectangular pocket so no thin fins, grooves, or corner-fillet
+        slivers remain around the shaft.
+
+        Args:
+            center_x: Chordwise center X (mm).
+            center_y: Spanwise center Y (mm).
+            tolerance: Per-side friction-fit clearance (mm).
+
+        Returns:
+            tuple[float, float, float, float]: (x_min, x_max, y_start, y_end).
+        """
+        s = self.specs
+        tol = float(tolerance)
+        bx = s["body_length_x"]
+        y_top_body = center_y + 0.5 * s["body_height_y"]
+        y_start = y_top_body - max(1.0, s["corner_radius"] + tol + 0.5)
+        y_end = y_top_body + max(
+            s["gear_cap_height_y"],
+            s["boss_protrusion_y"],
+            s["aux_boss_protrusion_y"],
+        ) + tol
+        spline_x = center_x + s["spline_x_offset"]
+        x_min = min(
+            max(center_x - 0.5 * bx, spline_x - 0.5 * s["gear_cap_length_x"]),
+            spline_x - 0.5 * s["boss_dia"],
+            center_x + s["aux_boss_x_offset"] - 0.5 * s["aux_boss_dia"],
+        ) - tol
+        x_max = max(
+            min(center_x + 0.5 * bx, spline_x + 0.5 * s["gear_cap_length_x"]),
+            spline_x + 0.5 * s["boss_dia"],
+            center_x + s["aux_boss_x_offset"] + 0.5 * s["aux_boss_dia"],
+        ) + tol
+        return x_min, x_max, y_start, y_end
+
     def build_nominal_solid(self, center_x, center_y, floor_z):
         """Builds the clean nominal 3D FreeCAD solid of the side-mounted servo.
 
@@ -305,7 +347,15 @@ class ServoModel:
         return solid
 
     def build_press_cutter_solid(
-        self, center_x, center_y, floor_z, top_z, tolerance=0.12, spline_y_end=None
+        self,
+        center_x,
+        center_y,
+        floor_z,
+        top_z,
+        tolerance=0.12,
+        spline_y_end=None,
+        include_spline=True,
+        ear_bottom_clearance_mm=DEFAULT_EAR_BOTTOM_CLEARANCE_MM,
     ):
         """Builds a zero-undercut press-in (-Z) cutter derived from the servo model.
 
@@ -321,10 +371,21 @@ class ServoModel:
             tolerance: Per-side friction-fit clearance (mm).
             spline_y_end: Optional outboard Y limit for a flat-bottomed spline
                 clearance channel (e.g., flush with the outer arm-slot edge).
+            include_spline: Whether to include the output spline sweep.
+            ear_bottom_clearance_mm: Extra clearance added only to the bottom (-Y)
+                face of the mounting ear slots for support removal (mm).
 
         Returns:
             Part.Shape: Solid boolean cutter for the wing surface.
+
+        Raises:
+            ValueError: If ear_bottom_clearance_mm is negative.
         """
+        ear_bot_clr = float(ear_bottom_clearance_mm)
+        if ear_bot_clr < 0.0:
+            raise ValueError(
+                f"ear_bottom_clearance_mm must be non-negative, got {ear_bottom_clearance_mm}"
+            )
         s = self.specs
         tol = float(tolerance)
         bx = s["body_length_x"]
@@ -345,73 +406,60 @@ class ServoModel:
         )
 
         # 2. Mounting ear slots swept to top_z (solid ears without screw-hole islands
-        #    so the ears press cleanly into recessed shoulder pockets)
+        #    so the ears press cleanly into recessed shoulder pockets). Extend only
+        #    the bottom (-Y) face downward for easier support removal while keeping
+        #    the top (+Y) locating face at the nominal height.
         ear_y_c = center_y - by / 2.0 + s["ear_y_from_base"]
+        ear_y_max = ear_y_c + s["ear_thickness_y"] / 2.0 + tol
+        ear_y_min = ear_y_c - s["ear_thickness_y"] / 2.0 - tol - ear_bot_clr
         ears_cut = Part.makeBox(
             s["ear_span_x"] + 2.0 * tol,
-            s["ear_thickness_y"] + 2.0 * tol,
+            ear_y_max - ear_y_min,
             top_z - seat_z,
             App.Vector(
                 center_x - s["ear_span_x"] / 2.0 - tol,
-                ear_y_c - s["ear_thickness_y"] / 2.0 - tol,
+                ear_y_min,
                 seat_z,
             ),
         )
         cutter = body_cut.fuse(ears_cut)
 
-        # 3. Stepped upper gear housing sweep
+        # 3. Unified rectangular gear housing + boss pocket (eliminates corner-fillet
+        #    slivers, boss grooves, and thin aux-boss fins around the shaft)
         y_top_body = center_y + by / 2.0
         spline_x = center_x + s["spline_x_offset"]
-        cap_x_min = max(center_x - bx / 2.0, spline_x - s["gear_cap_length_x"] / 2.0) - tol
-        cap_x_max = min(center_x + bx / 2.0, spline_x + s["gear_cap_length_x"] / 2.0) + tol
-        cap_cut = _make_rounded_xy_prism(
-            cap_x_min,
-            cap_x_max,
-            y_top_body - 0.5,
-            y_top_body + s["gear_cap_height_y"] + tol,
-            seat_z,
-            top_z,
-            0.3 + tol,
+        gh_x_min, gh_x_max, gh_y_start, gh_y_end = self.get_gear_housing_bounds(
+            center_x, center_y, tolerance=tol
         )
-        cutter = cutter.fuse(cap_cut)
+        gear_housing_cut = Part.makeBox(
+            gh_x_max - gh_x_min,
+            gh_y_end - gh_y_start,
+            top_z - seat_z,
+            App.Vector(gh_x_min, gh_y_start, seat_z),
+        )
+        cutter = cutter.fuse(gear_housing_cut)
 
-        # 4. Cylindrical output gear boss, secondary boss, and spline press-sweeps
-        boss_cut = _make_y_cylinder_press_sweep(
-            spline_x,
-            y_top_body - 0.5,
-            s["boss_protrusion_y"] + 0.5 + tol,
-            cz,
-            s["boss_dia"] / 2.0 + tol,
-            top_z,
-        )
-        aux_cut = _make_y_cylinder_press_sweep(
-            center_x + s["aux_boss_x_offset"],
-            y_top_body - 0.5,
-            s["aux_boss_protrusion_y"] + 0.5 + tol,
-            cz,
-            s["aux_boss_dia"] / 2.0 + tol,
-            top_z,
-        )
-        spline_y_start = y_top_body + s["boss_protrusion_y"] - 0.5
-        if spline_y_end is not None:
-            # Flat-bottomed shaft channel extending flush to the outer arm-slot edge.
-            shaft_w = s["spline_dia"] + 2.0 * tol
-            spline_cut = Part.makeBox(
-                shaft_w,
-                float(spline_y_end) - spline_y_start,
-                top_z - seat_z,
-                App.Vector(spline_x - shaft_w / 2.0, spline_y_start, seat_z),
-            )
-        else:
-            spline_cut = _make_y_cylinder_press_sweep(
-                spline_x,
-                spline_y_start,
-                s["spline_protrusion_y"] + 0.5 + tol,
-                cz,
-                s["spline_dia"] / 2.0 + tol,
-                top_z,
-            )
-        cutter = cutter.fuse(boss_cut).fuse(aux_cut).fuse(spline_cut)
+        # 4. Output spline press-sweep (omitted when angled arm cutout owns this zone)
+        if include_spline:
+            spline_y_start = y_top_body + s["boss_protrusion_y"] - 0.5
+            if spline_y_end is not None:
+                shaft_w = s["spline_dia"] + 2.0 * tol
+                spline_cut = Part.makeBox(
+                    shaft_w,
+                    float(spline_y_end) - spline_y_start,
+                    top_z - seat_z,
+                    App.Vector(spline_x - shaft_w / 2.0, spline_y_start, seat_z),
+                )
+            else:
+                spline_cut = _make_y_cylinder_press_sweep(
+                    spline_x,
+                    spline_y_start,
+                    s["spline_protrusion_y"] + 0.5 + tol,
+                    cz,
+                    s["spline_dia"] / 2.0 + tol,
+                    top_z,
+                )
+            cutter = cutter.fuse(spline_cut)
 
         # 5. Wire exit boot press-sweep (floor at boot bottom, swept up to top_z)
         y_bot_body = center_y - by / 2.0
@@ -440,7 +488,7 @@ class ServoModel:
                     boot_z_min,
                 ),
             )
-        return cutter.fuse(boot_cut)
+        return cutter.fuse(boot_cut).removeSplitter()
 
     def export_reference_step(self, step_path):
         """Exports the nominal servo solid centered at the origin to a STEP file."""

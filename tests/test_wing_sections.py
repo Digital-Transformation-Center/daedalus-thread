@@ -5,10 +5,12 @@ import pytest
 
 from cad.components.aileron import AILERON_MAX_LENGTH_MM, resolve_aileron_span
 from cad.components.wing_sections import (
+    GLUE_CLEARANCE_MM,
     SOCKET_DEPTH_MM,
     SERVO_ARM_SLOT_HALF_WIDTH_MM,
     SERVO_JOINER_GAP_MM,
     WingSectionPlanner,
+    _socket_specs_at_cut,
     plan_aileron_stations,
     plan_cut_stations,
     protected_outboard_y,
@@ -173,6 +175,31 @@ def test_aileron_is_not_split_at_wing_cuts():
     assert stations == pytest.approx([50.0, 450.0])
 
 
+def test_glue_clearance_and_socket_specs_tolerance():
+    """GLUE_CLEARANCE_MM is 0.1 mm per side (0.2 mm total width/height delta)."""
+    assert GLUE_CLEARANCE_MM == pytest.approx(0.1)
+
+    class _DummyVec:
+        def __init__(self, x):
+            self.x = x
+
+    class _DummyWingGeom:
+        def get_chord_at(self, _y):
+            return 150.0
+
+        def get_le_position(self, _y):
+            return _DummyVec(0.0)
+
+        def get_surface_z(self, _x, _y):
+            return (-6.0, 12.0)
+
+    specs = _socket_specs_at_cut(_DummyWingGeom(), y_cut=125.0)
+    assert len(specs) == 2
+    for spec in specs:
+        assert spec["socket_w"] - spec["joiner_w"] == pytest.approx(0.2)
+        assert spec["socket_h"] - spec["joiner_h"] == pytest.approx(0.2)
+
+
 def test_planner_end_to_end_for_current_wing_params():
     """WingSectionPlanner matches the compact MBSE_Params geometry case."""
     planner = WingSectionPlanner(max_segment_mm=200.0, saddle_half_width=14.0)
@@ -206,7 +233,7 @@ from components.wing_body import WingGeometry
 from components.aileron import AileronGenerator
 raw = load_airfoil_points('cad/airfoils/NACA_2412.dat')
 wg = WingGeometry(1200.0, 150.0, 90.0, 12.0, 1.0, raw)
-gen = AileronGenerator(wg, 0.40, 0.70, 0.20, 0.6, 35.0, 1.6, 3)
+gen = AileronGenerator(wg, 0.40, 0.70, 0.20, 0.6, 35.0, 2.2, 3)
 wing, ail = gen.build_aileron_and_cutters(wg.build_solid(2))
 assert len(ail.Solids) == 1
 assert ail.isValid()
@@ -259,7 +286,7 @@ def test_printable_sections_fit_and_contain_features():
         "raw_wing = wg.build_solid(2); "
         "aileron_start, aileron_end, aileron_chord = 0.10, 0.40, 0.20; "
         "wing, aileron = AileronGenerator("
-        "wg, aileron_start, aileron_end, aileron_chord, 0.6, 35.0, 1.6, 3"
+        "wg, aileron_start, aileron_end, aileron_chord, 0.6, 35.0, 2.2, 3"
         ").build_aileron_and_cutters(raw_wing); "
         "mm = MotorMount(87.5, 12.0); "
         "wing = wing.cut(mm.build_wing_saddle_cutter(wg)); "
@@ -319,3 +346,55 @@ def test_printable_sections_fit_and_contain_features():
             f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
         )
     assert "WING_SECTIONS_OK" in proc.stdout
+
+
+@pytest.mark.skipif(
+    find_freecad_cmd() is None,
+    reason="freecadcmd is required for real CAD solid verification",
+)
+def test_aileron_hinge_pin_bore_exact_diameter():
+    """Verifies the default aileron hinge pin bore has an exact 2.4 mm diameter."""
+    freecad_cmd = find_freecad_cmd()
+    check_script = """
+import FreeCAD as App
+import Part
+import sys
+sys.path.insert(0, 'cad')
+from components.airfoil import load_airfoil_points
+from components.wing_body import WingGeometry
+from components.aileron import AileronGenerator, DEFAULT_HINGE_PIN_DIA_MM
+raw = load_airfoil_points('cad/airfoils/NACA_2412.dat')
+wg = WingGeometry(500.0, 150.0, 90.0, 12.0, 1.0, raw)
+gen = AileronGenerator(wg, 0.10, 0.40, 0.20, 0.6, 35.0, tab_count=3)
+assert DEFAULT_HINGE_PIN_DIA_MM == 2.4
+assert gen.pin_dia == 2.4
+wing, ail = gen.build_aileron_and_cutters(wg.build_solid(2))
+p_in = gen.get_hinge_point(gen.y_start)
+p_out = gen.get_hinge_point(gen.y_end)
+span_vec = p_out - p_in
+total_span = span_vec.Length
+dir_vec = App.Vector(
+    span_vec.x / total_span,
+    span_vec.y / total_span,
+    span_vec.z / total_span,
+)
+probe_235 = Part.makeCylinder(2.35 / 2.0, total_span, p_in, dir_vec)
+probe_245 = Part.makeCylinder(2.45 / 2.0, total_span, p_in, dir_vec)
+assert ail.common(probe_235).Volume < 1e-3
+assert wing.common(probe_235).Volume < 1e-3
+assert ail.common(probe_245).Volume > 1e-3
+assert wing.common(probe_245).Volume > 1e-3
+print('PIN_BORE_OK')
+"""
+    proc = subprocess.run(
+        [freecad_cmd, "-c", check_script],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+    )
+    if proc.returncode != 0 or "PIN_BORE_OK" not in proc.stdout:
+        raise AssertionError(
+            "FreeCAD pin bore check failed\n"
+            f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+        )

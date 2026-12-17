@@ -1,7 +1,148 @@
 """Removable 2-piece clamshell motor mount contoured to the wing leading edge."""
 import math
-import FreeCAD as App
-import Part
+
+try:
+    import FreeCAD as App
+    import Part
+except ImportError:  # Allow pure-Python sweep helpers in unit tests without FreeCAD.
+    App = None
+    Part = None
+
+SPAR_MOTOR_CLEARANCE_MM = 2.0
+
+
+def make_teardrop_peg_prism(
+    x_center, y_center, z_start, height, radius, tip_radius=0.0
+):
+    """Builds a vertical (+Z) teardrop prism with a 90-deg print-bottom apex.
+
+    The clamshell is printed with its front face (-X) on the build plate, so
+    +X is print-up and -X is print-down. The cross-section in XY is a 270-deg
+    circular arc on the +X/+-Y side transitioning tangentially to two 45-deg
+    flat faces that meet at a 90-deg point on the -X side (or a tangent arc of
+    radius tip_radius when tip_radius > 0).
+
+    Args:
+        x_center: Circle center X coordinate (mm).
+        y_center: Circle center Y coordinate (mm).
+        z_start: Base Z coordinate of the extrusion (mm).
+        height: Extrusion height along +Z (mm).
+        radius: Radius of the circular arc (mm).
+        tip_radius: Optional tangent fillet radius at the -X point (mm).
+
+    Returns:
+        Part.Shape: Extruded teardrop solid.
+
+    Raises:
+        ValueError: If radius or height is not positive, or tip_radius is
+            negative or >= radius.
+    """
+    r = float(radius)
+    h = float(height)
+    rt = float(tip_radius)
+    if r <= 0.0:
+        raise ValueError(f"radius must be positive, got {radius}")
+    if h <= 0.0:
+        raise ValueError(f"height must be positive, got {height}")
+    if rt < 0.0 or rt >= r:
+        raise ValueError(f"tip_radius must satisfy 0 <= tip_radius < radius, got {tip_radius}")
+
+    xc = float(x_center)
+    yc = float(y_center)
+    z0 = float(z_start)
+    s2 = math.sqrt(0.5)
+    r2 = r * math.sqrt(2.0)
+
+    p_tan_pos = App.Vector(xc - r * s2, yc + r * s2, z0)
+    p_top = App.Vector(xc + r, yc, z0)
+    p_tan_neg = App.Vector(xc - r * s2, yc - r * s2, z0)
+
+    if rt > 0.0:
+        p_fil_pos = App.Vector(xc - (r2 - rt * s2), yc + rt * s2, z0)
+        p_fil_neg = App.Vector(xc - (r2 - rt * s2), yc - rt * s2, z0)
+        p_tip = App.Vector(xc - (r2 - rt * (math.sqrt(2.0) - 1.0)), yc, z0)
+        edges = [
+            Part.Arc(p_fil_neg, p_tip, p_fil_pos).toShape(),
+            Part.LineSegment(p_fil_pos, p_tan_pos).toShape(),
+            Part.Arc(p_tan_pos, p_top, p_tan_neg).toShape(),
+            Part.LineSegment(p_tan_neg, p_fil_neg).toShape(),
+        ]
+    else:
+        p_apex = App.Vector(xc - r2, yc, z0)
+        edges = [
+            Part.LineSegment(p_apex, p_tan_pos).toShape(),
+            Part.Arc(p_tan_pos, p_top, p_tan_neg).toShape(),
+            Part.LineSegment(p_tan_neg, p_apex).toShape(),
+        ]
+    face = Part.Face(Part.Wire(edges))
+    return face.extrude(App.Vector(0.0, 0.0, h))
+
+
+def max_sweep_deg_for_spar(
+    seat_x,
+    spar_diameter=4.4,
+    motor_span_y=87.5,
+    saddle_length=42.0,
+    clearance_mm=SPAR_MOTOR_CLEARANCE_MM,
+):
+    """Returns the maximum wing sweep angle (deg) before the motor saddle hits the spar.
+
+    Args:
+        seat_x: Root spar seat center X coordinate (mm).
+        spar_diameter: Spar tube/bore outer diameter (mm).
+        motor_span_y: Spanwise Y station of the motor mount centerline (mm).
+        saddle_length: Aft extent of the motor saddle from local leading edge (mm).
+        clearance_mm: Minimum X clearance between saddle aft edge and spar front (mm).
+
+    Returns:
+        float: Maximum allowable leading-edge sweep angle in degrees.
+
+    Raises:
+        ValueError: If motor_span_y <= 0.
+    """
+    if float(motor_span_y) <= 0.0:
+        raise ValueError(f"motor_span_y must be positive, got {motor_span_y}")
+    max_le_x = (
+        float(seat_x)
+        - 0.5 * float(spar_diameter)
+        - float(saddle_length)
+        - float(clearance_mm)
+    )
+    return math.degrees(math.atan2(max_le_x, float(motor_span_y)))
+
+
+def clamp_sweep_for_spar(
+    sweep_deg,
+    seat_x,
+    spar_diameter=4.4,
+    motor_span_y=87.5,
+    saddle_length=42.0,
+    clearance_mm=SPAR_MOTOR_CLEARANCE_MM,
+):
+    """Clamps a requested sweep angle so the motor mount saddle clears the main spar.
+
+    Args:
+        sweep_deg: Requested leading-edge sweep angle (deg).
+        seat_x: Root spar seat center X coordinate (mm).
+        spar_diameter: Spar tube/bore outer diameter (mm).
+        motor_span_y: Spanwise Y station of the motor mount centerline (mm).
+        saddle_length: Aft extent of the motor saddle from local leading edge (mm).
+        clearance_mm: Minimum X clearance between saddle aft edge and spar front (mm).
+
+    Returns:
+        tuple: (effective_sweep_deg, max_sweep_deg, was_clamped).
+    """
+    max_sweep_deg = max_sweep_deg_for_spar(
+        seat_x=seat_x,
+        spar_diameter=spar_diameter,
+        motor_span_y=motor_span_y,
+        saddle_length=saddle_length,
+        clearance_mm=clearance_mm,
+    )
+    req = float(sweep_deg)
+    was_clamped = req > max_sweep_deg
+    effective_sweep_deg = min(req, max_sweep_deg)
+    return effective_sweep_deg, max_sweep_deg, was_clamped
 
 
 class MotorMount:
@@ -18,7 +159,7 @@ class MotorMount:
         hole_spacing_z=12.0,
         pilot_dia=2.0,
         screw_depth=6.0,
-        saddle_length=44.0,
+        saddle_length=42.0,
         saddle_half_width=14.0,
         recess_depth=1.8,
         front_bulkhead_t=3.0,
@@ -29,8 +170,10 @@ class MotorMount:
         esc_cavity_depth=44.0,
         bay_wall_t=2.0,
         bay_clearance=0.15,
-        peg_offset_from_le=39.0,
+        peg_offset_from_le=37.0,
         peg_dia=5.5,
+        peg_clearance=0.2,
+        peg_tip_radius=0.5,
     ):
         self.span_y = float(span_y)
         self.protrusion = float(protrusion)
@@ -54,6 +197,16 @@ class MotorMount:
         self.bay_clearance = float(bay_clearance)
         self.peg_offset_from_le = float(peg_offset_from_le)
         self.peg_dia = float(peg_dia)
+        self.peg_clearance = float(peg_clearance)
+        self.peg_tip_radius = float(peg_tip_radius)
+
+    def peg_radius(self):
+        """Returns the nominal clamping peg circular arc radius (mm)."""
+        return self.peg_dia / 2.0
+
+    def peg_bore_radius(self):
+        """Returns the wing bore teardrop arc radius including clearance (mm)."""
+        return self.peg_dia / 2.0 + self.peg_clearance
 
     def get_mount_frame(self, wing_geom):
         """Returns (x_face, y_center, z_center, le) aligned with the local camber line."""
@@ -119,47 +272,6 @@ class MotorMount:
         wire = Part.Wire(edges)
         return Part.Face(wire)
 
-    def _build_esc_rear_wall_ports(
-        self,
-        wing_geom,
-        x_esc_end,
-        y_c,
-        z_c,
-        esc_power_t=2.0,
-        esc_power_w=3.2,
-        esc_data_t=1.0,
-        esc_data_w=1.7,
-    ):
-        """Builds two individual rear ESC wall ports on opposite sides of the clamping peg.
-
-        esc_power_t (2.0 mm) and esc_data_t (1.0 mm) are the spanwise widths of
-        the motor power- and data-wire ports, matching WireChannelGenerator.
-
-        The ports sit strictly above z_bot + recess_depth so the bottom shell stays intact.
-        """
-        x_front = x_esc_end - 1.5
-        x_back = x_esc_end + self.bay_wall_t + 1.5
-        y_pwr = y_c - 5.0
-        y_dat = y_c + 5.0
-
-        ports = []
-        for y_p, track_w, slot_h in (
-            (y_pwr, esc_power_t, esc_power_w),
-            (y_dat, esc_data_t, esc_data_w),
-        ):
-            zb_p, _ = wing_geom.get_surface_z(x_esc_end, y_p)
-            z_floor = zb_p + self.recess_depth
-            z_ceil = max(z_c + 0.5, z_floor + slot_h + 1.0)
-            ports.append(
-                Part.makeBox(
-                    x_back - x_front,
-                    track_w,
-                    z_ceil - z_floor,
-                    App.Vector(x_front, y_p - track_w / 2.0, z_floor),
-                )
-            )
-        return ports[0].fuse(ports[1])
-
     def _build_smooth_recess_solid(
         self, wing_geom, x_start, x_end, y0, y1, is_upper, num_pts=40
     ):
@@ -196,15 +308,8 @@ class MotorMount:
             )
         return Part.makeLoft(wires, True)
 
-    def build_wing_saddle_cutter(self, wing_geom):
-        """Builds the cutter for the 3D skin saddle, central ESC bay, and peg bore."""
-        x_face, y_c, z_c, le = self.get_mount_frame(wing_geom)
-        y0 = y_c - self.saddle_half_width
-        y1 = y_c + self.saddle_half_width
-        x_saddle_end = le.x + self.saddle_length
-        x_esc_end = self._esc_end_x(x_face)
-
-        # 1. Smooth 3D spanwise upper & lower skin saddle recesses following sweep/dihedral/taper
+    def _build_saddle_recesses(self, wing_geom, y0, y1, x_saddle_end):
+        """Builds upper and lower smooth skin-saddle recess solids."""
         x_start = min(
             wing_geom.get_le_position(y0).x,
             wing_geom.get_le_position(y1).x,
@@ -215,10 +320,43 @@ class MotorMount:
         lower_recess = self._build_smooth_recess_solid(
             wing_geom, x_start, x_saddle_end, y0, y1, is_upper=False
         )
+        return x_start, upper_recess, lower_recess
 
-        # 2. Central through-wing ESC housing bay cutout
+    def _sample_peg_surface_z(self, wing_geom, x_peg, y_c, radius, tip_radius=0.0):
+        """Samples lower and upper airfoil Z bounds over the teardrop footprint."""
+        x_tip_offset = -(
+            float(radius) * math.sqrt(2.0)
+            - float(tip_radius) * (math.sqrt(2.0) - 1.0)
+        )
+        sample_offsets = [(0.0, 0.0), (x_tip_offset, 0.0)]
+        for deg in range(-135, 136, 45):
+            rad = math.radians(deg)
+            sample_offsets.append((radius * math.cos(rad), radius * math.sin(rad)))
+
+        z_bots = []
+        z_tops = []
+        for dx, dy in sample_offsets:
+            zb, zt = wing_geom.get_surface_z(x_peg + dx, y_c + dy)
+            z_bots.append(zb)
+            z_tops.append(zt)
+        return min(z_bots), max(z_bots), min(z_tops), max(z_tops)
+
+    def build_wing_saddle_cutter(self, wing_geom):
+        """Builds the cutter for the 3D skin saddle, central ESC bay, and peg bore."""
+        x_face, y_c, z_c, le = self.get_mount_frame(wing_geom)
+        y0 = y_c - self.saddle_half_width
+        y1 = y_c + self.saddle_half_width
+        x_saddle_end = le.x + self.saddle_length
+        x_esc_end = self._esc_end_x(x_face)
+
+        # 1. Smooth 3D spanwise upper & lower skin saddle recesses following sweep/dihedral/taper
+        x_start, upper_recess, lower_recess = self._build_saddle_recesses(
+            wing_geom, y0, y1, x_saddle_end
+        )
+
+        # 2. Central through-wing ESC housing bay cutout (wing core begins at x_esc_end)
         bay_hw = self._bay_half_width()
-        x_bay_end = x_esc_end + 2.5
+        x_bay_end = x_esc_end
         bay_slot = Part.makeBox(
             x_bay_end - (x_start - 2.0),
             2.0 * bay_hw,
@@ -228,11 +366,12 @@ class MotorMount:
 
         # 3. Aft clamping peg bore through the solid rear wing tongue
         x_peg = le.x + self.peg_offset_from_le
-        peg_bore = Part.makeCylinder(
-            (self.peg_dia + 0.3) / 2.0,
+        peg_bore = make_teardrop_peg_prism(
+            x_peg,
+            y_c,
+            z_c - 25.0,
             50.0,
-            App.Vector(x_peg, y_c, z_c - 25.0),
-            App.Vector(0, 0, 1),
+            self.peg_bore_radius(),
         )
 
         cutter = (
@@ -302,6 +441,9 @@ class MotorMount:
         """
         x_face, y_c, z_c, le = self.get_mount_frame(wing_geom)
         y0 = y_c - self.saddle_half_width
+        y1 = y_c + self.saddle_half_width
+        x_saddle_end = le.x + self.saddle_length
+        x_peg = le.x + self.peg_offset_from_le
         x_esc_start = x_face + self.front_bulkhead_t
         x_esc_end = self._esc_end_x(x_face)
 
@@ -311,8 +453,21 @@ class MotorMount:
         )
         pilot_holes = self._make_pilot_holes(x_face, y_c, z_c)
 
-        # 2. Mate inner face to the recessed wing and central bay cutout
+        # 2. Mate inner face to the recessed wing and clear the leftover peg-bore pillar
+        # between the upper and lower skin flanges before splitting the clamshell.
         shell = shell.cut(recessed_wing_solid)
+        _, upper_recess, lower_recess = self._build_saddle_recesses(
+            wing_geom, y0, y1, x_saddle_end
+        )
+        peg_clear_mask = make_teardrop_peg_prism(
+            x_peg,
+            y_c,
+            z_c - 30.0,
+            60.0,
+            self.peg_bore_radius() + 0.3,
+        )
+        peg_pillar_clear = peg_clear_mask.cut(upper_recess).cut(lower_recess)
+        shell = shell.cut(peg_pillar_clear)
 
         # 3. Cut front center bore, internal ESC cavity, pilot holes, and bottom motor wire notch
         x_dir = App.Vector(1, 0, 0)
@@ -326,8 +481,9 @@ class MotorMount:
             App.Vector(x_face - 0.5, y_c, z_c),
             x_dir,
         )
+        # Extend +0.1 mm past x_esc_end inside the cavity Z/Y bounds to avoid coplanar slivers.
         esc_box = Part.makeBox(
-            x_esc_end - x_esc_start,
+            (x_esc_end + 0.1) - x_esc_start,
             self.esc_cavity_width,
             self.esc_cavity_height,
             App.Vector(
@@ -368,25 +524,23 @@ class MotorMount:
         bottom_bracket = shell.common(bot_mask)
 
         # 5. Rear through-wing clamping peg on top_bracket + countersunk screw hole on bottom_bracket
-        x_peg = le.x + self.peg_offset_from_le
-        z_bots_peg = []
-        z_tops_peg = []
-        for dx in (-2.5, 0.0, 2.5):
-            for dy in (-2.5, 0.0, 2.5):
-                zb, zt = wing_geom.get_surface_z(x_peg + dx, y_c + dy)
-                z_bots_peg.append(zb)
-                z_tops_peg.append(zt)
-        z_bot_peg_min = min(z_bots_peg)
-        z_bot_peg_max = max(z_bots_peg)
-        z_bot_peg, z_top_peg = wing_geom.get_surface_z(x_peg, y_c)
+        peg_r = self.peg_radius()
+        z_bot_peg_min, z_bot_peg_max, z_top_peg_min, _ = self._sample_peg_surface_z(
+            wing_geom, x_peg, y_c, peg_r, tip_radius=self.peg_tip_radius
+        )
+        z_bot_peg, _ = wing_geom.get_surface_z(x_peg, y_c)
 
         peg_bottom_z = z_bot_peg_max + self.recess_depth + 0.15
-        peg_top_z = z_top_peg - 0.5
-        peg_solid = Part.makeCylinder(
-            self.peg_dia / 2.0,
+        # Anchor top of peg below the lowest airfoil Z over the teardrop footprint
+        # so the forward apex never pokes through the upper wing skin.
+        peg_top_z = z_top_peg_min - 0.3
+        peg_solid = make_teardrop_peg_prism(
+            x_peg,
+            y_c,
+            peg_bottom_z,
             peg_top_z - peg_bottom_z,
-            App.Vector(x_peg, y_c, peg_bottom_z),
-            App.Vector(0, 0, 1),
+            peg_r,
+            tip_radius=self.peg_tip_radius,
         )
         peg_pilot = Part.makeCylinder(
             self.pilot_dia / 2.0,
@@ -396,13 +550,6 @@ class MotorMount:
         )
         top_bracket = top_bracket.fuse(peg_solid).cut(peg_pilot)
 
-        # Remove the entire wing peg-bore pillar above the lower skin flange on bottom_bracket
-        peg_pillar_clear = Part.makeCylinder(
-            (self.peg_dia + 0.6) / 2.0,
-            30.0,
-            App.Vector(x_peg, y_c, z_bot_peg_min + self.recess_depth),
-            App.Vector(0, 0, 1),
-        )
         screw_r = self.pilot_dia / 2.0
         screw_clear = Part.makeCylinder(
             screw_r,
@@ -421,14 +568,7 @@ class MotorMount:
             App.Vector(x_peg, y_c, csk_bot_z),
             App.Vector(0, 0, 1),
         )
-        bottom_bracket = bottom_bracket.cut(
-            peg_pillar_clear.fuse(screw_clear).fuse(screw_head)
-        )
-
-        # 6. Individual rear ESC wall ports on opposite sides of the clamping peg (bottom shell uncut)
-        x_saddle_end = le.x + self.saddle_length
-        rear_ports = self._build_esc_rear_wall_ports(wing_geom, x_esc_end, y_c, z_c)
-        bottom_bracket = bottom_bracket.cut(rear_ports)
+        bottom_bracket = bottom_bracket.cut(screw_clear.fuse(screw_head))
 
         exit_x = x_saddle_end + 0.5
         exit_y = y_c
@@ -438,6 +578,8 @@ class MotorMount:
             "y_center_mm": round(y_c, 2),
             "z_center_mm": round(z_c, 2),
             "peg_x_mm": round(x_peg, 2),
+            "peg_clearance_mm": round(self.peg_clearance, 3),
+            "peg_tip_radius_mm": round(self.peg_tip_radius, 3),
             "esc_cavity_depth_mm": round(self.esc_cavity_depth, 2),
             "esc_taper_start_x_mm": round(x_esc_end - 1.5, 2),
             "esc_saddle_end_x_mm": round(x_saddle_end, 2),

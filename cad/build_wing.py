@@ -31,6 +31,7 @@ import components.motor_mount as c_motor_mount
 import components.wire_channels as c_wire_channels
 import components.root_interface as c_root_interface
 import components.root_mount as c_root_mount
+import components.control_horn as c_control_horn
 
 # Ensure modules are reloaded when macro is executed in an open FreeCAD session
 importlib.reload(c_airfoil)
@@ -42,18 +43,22 @@ importlib.reload(c_motor_mount)
 importlib.reload(c_wire_channels)
 importlib.reload(c_root_interface)
 importlib.reload(c_root_mount)
+importlib.reload(c_control_horn)
 
 load_airfoil_points = c_airfoil.load_airfoil_points
 WingGeometry = c_wing_body.WingGeometry
 AileronGenerator = c_aileron.AileronGenerator
 AILERON_MAX_LENGTH_MM = c_aileron.AILERON_MAX_LENGTH_MM
+DEFAULT_HINGE_PIN_DIA_MM = c_aileron.DEFAULT_HINGE_PIN_DIA_MM
 resolve_aileron_span = c_aileron.resolve_aileron_span
 ServoPocket = c_servo_pocket.ServoPocket
 MotorMount = c_motor_mount.MotorMount
+clamp_sweep_for_spar = c_motor_mount.clamp_sweep_for_spar
 WireChannelGenerator = c_wire_channels.WireChannelGenerator
 clamp_servo_y_to_wire_reach = c_wire_channels.clamp_servo_y_to_wire_reach
 RootInterface = c_root_interface.RootInterface
 RootMount = c_root_mount.RootMount
+AileronControlHorn = c_control_horn.AileronControlHorn
 
 
 def resolve_path(path_str):
@@ -119,7 +124,7 @@ def update_spreadsheet_definitions(sheet):
         ("A9", "AileronChordRatio", "B9", "AileronChordRatio", "0.25"),
         ("A10", "HingeGap", "B10", "HingeGap", "0.6"),
         ("A11", "HingeBevelAngle", "B11", "HingeBevelAngle", "35.0"),
-        ("A12", "HingePinDiameter", "B12", "HingePinDiameter", "1.6"),
+        ("A12", "HingePinDiameter", "B12", "HingePinDiameter", str(DEFAULT_HINGE_PIN_DIA_MM)),
         ("A13", "HingeTabCount", "B13", "HingeTabCount", "3"),
         ("A14", "ServoType", "B14", "ServoType", "HeeWing_FX5G"),
         ("A15", "ServoSpanOffsetRatio", "B15", "ServoSpanOffsetRatio", "0.05"),
@@ -128,7 +133,7 @@ def update_spreadsheet_definitions(sheet):
         ("A18", "ServoTolerance", "B18", "ServoTolerance", "0.12"),
         ("A19", "SparXFromLE", "B19", "SparXFromLE", "45.0"),
         ("A20", "SparZAboveChord", "B20", "SparZAboveChord", "0.0"),
-        ("A21", "SparInsertionDepth", "B21", "SparInsertionDepth", "40.0"),
+        ("A21", "SparInsertionDepth", "B21", "SparInsertionDepth", "150.0"),
         ("A22", "BufferThickness", "B22", "BufferThickness", "8.0"),
         # Positive values slide the wing forward (toward the LE) and down on the clip.
         ("A23", "WingRootForwardMM", "B23", "WingRootForwardMM", "0.0"),
@@ -217,7 +222,7 @@ def generate_wing(
                 "aileron_chord": get_param(sheet, "AileronChordRatio", 0.25),
                 "hinge_gap": get_param(sheet, "HingeGap", 0.6),
                 "bevel_angle": get_param(sheet, "HingeBevelAngle", 35.0),
-                "pin_dia": get_param(sheet, "HingePinDiameter", 1.6),
+                "pin_dia": get_param(sheet, "HingePinDiameter", DEFAULT_HINGE_PIN_DIA_MM),
                 "tab_count": get_param(sheet, "HingeTabCount", 3),
                 "servo_type": str(get_param(sheet, "ServoType", "HeeWing_FX5G")).strip("'\""),
                 "servo_span_offset_ratio": get_param(sheet, "ServoSpanOffsetRatio", 0.05),
@@ -226,7 +231,7 @@ def generate_wing(
                 "motor_protrusion": get_param(sheet, "MotorProtrusion", 12.0),
                 "spar_x_from_le": get_param(sheet, "SparXFromLE", 45.0),
                 "spar_z_above_chord": get_param(sheet, "SparZAboveChord", 0.0),
-                "spar_insertion_depth": get_param(sheet, "SparInsertionDepth", 40.0),
+                "spar_insertion_depth": get_param(sheet, "SparInsertionDepth", 150.0),
                 "buffer_thickness": get_param(sheet, "BufferThickness", 8.0),
                 "wing_root_forward_mm": get_param(sheet, "WingRootForwardMM", 0.0),
                 "wing_root_down_mm": get_param(sheet, "WingRootDownMM", 0.0),
@@ -247,7 +252,7 @@ def generate_wing(
                 "aileron_chord": 0.25,
                 "hinge_gap": 0.6,
                 "bevel_angle": 35.0,
-                "pin_dia": 1.6,
+                "pin_dia": DEFAULT_HINGE_PIN_DIA_MM,
                 "tab_count": 3,
                 "servo_type": "HeeWing_FX5G",
                 "servo_span_offset_ratio": 0.05,
@@ -256,7 +261,7 @@ def generate_wing(
                 "motor_protrusion": 12.0,
                 "spar_x_from_le": 45.0,
                 "spar_z_above_chord": 0.0,
-                "spar_insertion_depth": 40.0,
+                "spar_insertion_depth": 150.0,
                 "buffer_thickness": 8.0,
                 "wing_root_forward_mm": 0.0,
                 "wing_root_down_mm": 0.0,
@@ -291,7 +296,7 @@ def generate_wing(
     aileron_chord = float(params.get("aileron_chord", 0.25))
     hinge_gap = float(params.get("hinge_gap", 0.6))
     bevel_angle = float(params.get("bevel_angle", 35.0))
-    pin_dia = float(params.get("pin_dia", 1.6))
+    pin_dia = float(params.get("pin_dia", DEFAULT_HINGE_PIN_DIA_MM))
     tab_count = int(params.get("tab_count", 3))
 
     servo_type = str(params.get("servo_type", "HeeWing_FX5G")).strip("'\"")
@@ -301,7 +306,7 @@ def generate_wing(
     motor_protrusion = float(params.get("motor_protrusion", 12.0))
     spar_x_from_le = float(params.get("spar_x_from_le", 45.0))
     spar_z_above_chord = float(params.get("spar_z_above_chord", 0.0))
-    spar_insertion_depth = float(params.get("spar_insertion_depth", 40.0))
+    spar_insertion_depth = float(params.get("spar_insertion_depth", 150.0))
     buffer_thickness = float(params.get("buffer_thickness", 8.0))
     wing_root_forward_mm = float(params.get("wing_root_forward_mm", 0.0))
     wing_root_down_mm = float(params.get("wing_root_down_mm", 0.0))
@@ -323,7 +328,26 @@ def generate_wing(
     cavity_root_exit_x = float(wire_exit_targets["root_exit_x"])
     y_root_out = float(wire_exit_targets["y_root_out"])
 
-    wing_geom = WingGeometry(span, root_chord, tip_chord, sweep_deg, dihedral_deg, raw_points)
+    motor_mount_gen = MotorMount(span_y=motor_span_y, protrusion=motor_protrusion)
+    seat_x, _ = root_iface.seat_origin_wing_xz()
+    eff_sweep_deg, max_sweep_deg, sweep_clamped = clamp_sweep_for_spar(
+        sweep_deg,
+        seat_x=seat_x,
+        spar_diameter=root_iface.spar_diameter,
+        motor_span_y=motor_span_y,
+        saddle_length=motor_mount_gen.saddle_length,
+    )
+    if sweep_clamped:
+        warn_msg = (
+            f"Warning: Clamping sweep from {sweep_deg:.2f} deg to {eff_sweep_deg:.2f} deg "
+            f"(max {max_sweep_deg:.2f} deg) so motor saddle stays ahead of the 150 mm spar."
+        )
+        sys.stderr.write(warn_msg + "\n")
+        App.Console.PrintWarning(warn_msg + "\n")
+
+    wing_geom = WingGeometry(
+        span, root_chord, tip_chord, eff_sweep_deg, dihedral_deg, raw_points
+    )
     raw_wing_solid = wing_geom.build_solid(num_stations=2)
 
     aileron_span = resolve_aileron_span(
@@ -347,7 +371,6 @@ def generate_wing(
     wing_solid, aileron_solid = aileron_gen.build_aileron_and_cutters(raw_wing_solid)
 
     # 1. Wing Saddle Recess + Central ESC Bay + Removable 2-Piece Clamshell Motor Mount
-    motor_mount_gen = MotorMount(span_y=motor_span_y, protrusion=motor_protrusion)
     raw_skin_solid = wing_solid
     wing_saddle_cutter = motor_mount_gen.build_wing_saddle_cutter(wing_geom)
     wing_solid = wing_solid.cut(wing_saddle_cutter)
@@ -408,6 +431,19 @@ def generate_wing(
         x_servo, y_servo, wing_geom
     )
     servo_ref_solid = servo_pocket_gen.build_nominal_servo(x_servo, y_servo, wing_geom)
+
+    # 2b. Standalone Glue-In Aileron Control Horn + Flush Inset Pocket
+    hinge_clearance_mm = max(2.5, pin_dia / 2.0 + 1.4) + hinge_gap
+    horn_gen = AileronControlHorn()
+    horn_solid, horn_pocket_cutter, horn_info = horn_gen.build(
+        wing_geom=wing_geom,
+        y_arm_outer=servo_info["arm_outer_y_mm"],
+        aileron_y_start=aileron_span["y_start"],
+        aileron_y_end=aileron_span["y_end"],
+        aileron_chord_ratio=aileron_chord,
+        hinge_clearance_mm=hinge_clearance_mm,
+    )
+    aileron_solid = aileron_solid.cut(horn_pocket_cutter)
 
     # Re-resolve root exit X with the actual servo feed position so metadata matches routing
     root_exit_x = WireChannelGenerator.resolve_root_exit_x(
@@ -480,6 +516,12 @@ def generate_wing(
     servo_ref_obj.Shape = servo_ref_solid
     servo_ref_obj.Label = "Servo_Reference"
 
+    horn_obj = doc.getObject("MBSE_Aileron_Horn")
+    if not horn_obj:
+        horn_obj = doc.addObject("Part::Feature", "MBSE_Aileron_Horn")
+    horn_obj.Shape = horn_solid
+    horn_obj.Label = "Aileron_Control_Horn"
+
     doc.recompute()
 
     # Calculate Solid Mass & Physical Properties
@@ -512,6 +554,10 @@ def generate_wing(
         "span_mm": span,
         "root_chord_mm": root_chord,
         "tip_chord_mm": tip_chord,
+        "sweep_deg": round(eff_sweep_deg, 4),
+        "requested_sweep_deg": round(sweep_deg, 4),
+        "max_sweep_deg": round(max_sweep_deg, 4),
+        "sweep_clamped": sweep_clamped,
         "half_volume_mm3": round(total_half_volume_mm3, 1),
         "total_wing_mass_kg": total_wing_mass_kg,
         "center_of_gravity": cg_coords,
@@ -523,6 +569,7 @@ def generate_wing(
         "electronics": {
             "motor": motor_info,
             "servo": servo_info,
+            "control_horn": horn_info,
             "root_wire_exit_x_mm": round(root_exit_x, 2),
             "wire_channels_mm": channel_lengths,
         },
@@ -536,38 +583,38 @@ def generate_wing(
         os.makedirs(output_dir, exist_ok=True)
         if export_step:
             step_path = os.path.join(output_dir, "wing_assembly.step")
-            Part.export([wing_obj, aileron_obj, motor_top_obj, motor_bot_obj], step_path)
+            Part.export([wing_obj, aileron_obj, horn_obj, motor_top_obj, motor_bot_obj], step_path)
             results["exported_files"].append(step_path)
         if export_stl:
             try:
-                import MeshPart
-                # Separate printable parts for slicing
-                main_stl_path = os.path.join(output_dir, "wing_main.stl")
-                mesh_main = MeshPart.meshFromShape(Shape=wing_solid, MaxLength=5.0)
-                mesh_main.write(main_stl_path)
-                results["exported_files"].append(main_stl_path)
+                from export_printables import write_mirrored_stl_pair
 
-                aileron_stl_path = os.path.join(output_dir, "wing_aileron.stl")
-                mesh_aileron = MeshPart.meshFromShape(Shape=aileron_solid, MaxLength=3.0)
-                mesh_aileron.write(aileron_stl_path)
-                results["exported_files"].append(aileron_stl_path)
-
-                motor_top_stl_path = os.path.join(output_dir, "motor_mount_top.stl")
-                mesh_mtop = MeshPart.meshFromShape(Shape=motor_top_solid, MaxLength=2.0)
-                mesh_mtop.write(motor_top_stl_path)
-                results["exported_files"].append(motor_top_stl_path)
-
-                motor_bot_stl_path = os.path.join(output_dir, "motor_mount_bottom.stl")
-                mesh_mbot = MeshPart.meshFromShape(Shape=motor_bot_solid, MaxLength=2.0)
-                mesh_mbot.write(motor_bot_stl_path)
-                results["exported_files"].append(motor_bot_stl_path)
-
-                # Combined assembly reference
-                assembly_stl_path = os.path.join(output_dir, "wing_assembly.stl")
-                compound = Part.makeCompound([wing_solid, aileron_solid, motor_top_solid, motor_bot_solid])
-                mesh_asm = MeshPart.meshFromShape(Shape=compound, MaxLength=5.0)
-                mesh_asm.write(assembly_stl_path)
-                results["exported_files"].append(assembly_stl_path)
+                # +Y is the right wing. Each mesh is mirrored into left/.
+                stl_parts = (
+                    ("wing_main.stl", wing_solid, {"MaxLength": 5.0}),
+                    ("wing_aileron.stl", aileron_solid, {"MaxLength": 3.0}),
+                    ("motor_mount_top.stl", motor_top_solid, {"MaxLength": 2.0}),
+                    ("motor_mount_bottom.stl", motor_bot_solid, {"MaxLength": 2.0}),
+                    ("aileron_horn.stl", horn_solid, {"MaxLength": 1.5}),
+                )
+                for filename, shape, mesh_kwargs in stl_parts:
+                    results["exported_files"].extend(
+                        write_mirrored_stl_pair(
+                            shape, output_dir, filename, **mesh_kwargs
+                        )
+                    )
+                compound = Part.makeCompound([
+                    wing_solid,
+                    aileron_solid,
+                    horn_solid,
+                    motor_top_solid,
+                    motor_bot_solid,
+                ])
+                results["exported_files"].extend(
+                    write_mirrored_stl_pair(
+                        compound, output_dir, "wing_assembly.stl", MaxLength=5.0
+                    )
+                )
             except Exception as e:
                 sys.stderr.write(f"Warning: Failed to export STL: {e}\n")
 

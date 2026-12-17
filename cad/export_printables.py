@@ -2,22 +2,60 @@
 import os
 import sys
 
+# Section booleans stall the MaxLength mesher, so sections use deflection.
+SECTION_MESH_KWARGS = {
+    "LinearDeflection": 0.2,
+    "AngularDeflection": 0.4,
+    "Relative": False,
+}
 
-def _write_stl(shape, path):
-    """Meshes a solid with a deflection tolerance and writes an STL file.
 
-    Linear deflection avoids the MaxLength mesher, which stalls on the
-    section booleans.
+def _span_mirror_matrix():
+    """Returns the XZ-plane reflection that turns +Y into -Y."""
+    import FreeCAD as App
+
+    return App.Matrix(
+        1, 0, 0, 0,
+        0, -1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1,
+    )
+
+
+def write_mirrored_stl_pair(shape, output_dir, filename, **mesh_kwargs):
+    """Writes a right-wing STL and its left-wing mirror.
+
+    The source solid is the +Y (right) wing. The mesh is tessellated once,
+    written under right/, then reflected through the fuselage plane. A
+    reflection reverses triangle winding, so normals are flipped before the
+    left/ file is written.
+
+    Args:
+        shape: Solid or compound to mesh.
+        output_dir: Parent directory. Files land in right/ and left/.
+        filename: STL file name, identical in both side directories.
+        **mesh_kwargs: Keyword arguments forwarded to MeshPart.meshFromShape.
+
+    Returns:
+        list: Absolute paths of the right and left STL files.
     """
     import MeshPart
 
-    mesh = MeshPart.meshFromShape(
-        Shape=shape,
-        LinearDeflection=0.2,
-        AngularDeflection=0.4,
-        Relative=False,
-    )
-    mesh.write(path)
+    right_dir = os.path.join(output_dir, "right")
+    left_dir = os.path.join(output_dir, "left")
+    os.makedirs(right_dir, exist_ok=True)
+    os.makedirs(left_dir, exist_ok=True)
+
+    mesh = MeshPart.meshFromShape(Shape=shape, **mesh_kwargs)
+    right_path = os.path.join(right_dir, filename)
+    mesh.write(right_path)
+
+    left_mesh = mesh.copy()
+    left_mesh.transform(_span_mirror_matrix())
+    left_mesh.flipNormals()
+    left_path = os.path.join(left_dir, filename)
+    left_mesh.write(left_path)
+    return [right_path, left_path]
 
 
 def export_sections_and_mount(
@@ -39,6 +77,9 @@ def export_sections_and_mount(
     root_interface,
 ):
     """Writes printable section meshes and the derived Ranger clip mount.
+
+    Section, aileron, and joiner STLs are written under output_dir/right and
+    output_dir/left. The left files are the span mirror of the right wing.
 
     Args:
         output_dir: Directory for exported files.
@@ -89,19 +130,34 @@ def export_sections_and_mount(
             aileron_hinge_x_fn=hinge_x_at,
         )
         for index, shape in enumerate(built["section_shapes"], start=1):
-            path = os.path.join(output_dir, f"wing_section_{index:02d}.stl")
-            _write_stl(shape, path)
-            exported.append(path)
+            exported.extend(
+                write_mirrored_stl_pair(
+                    shape,
+                    output_dir,
+                    f"wing_section_{index:02d}.stl",
+                    **SECTION_MESH_KWARGS,
+                )
+            )
         for index, shape in enumerate(built["aileron_shapes"], start=1):
-            path = os.path.join(output_dir, f"wing_aileron_{index:02d}.stl")
-            _write_stl(shape, path)
-            exported.append(path)
+            exported.extend(
+                write_mirrored_stl_pair(
+                    shape,
+                    output_dir,
+                    f"wing_aileron_{index:02d}.stl",
+                    **SECTION_MESH_KWARGS,
+                )
+            )
         for index, shape in enumerate(built["joiner_shapes"], start=1):
             if shape is None:
                 continue
-            path = os.path.join(output_dir, f"wing_joiner_{index:02d}.stl")
-            _write_stl(shape, path)
-            exported.append(path)
+            exported.extend(
+                write_mirrored_stl_pair(
+                    shape,
+                    output_dir,
+                    f"wing_joiner_{index:02d}.stl",
+                    **SECTION_MESH_KWARGS,
+                )
+            )
         section_meta = {
             "stations": built.get("stations"),
             "aileron_stations": built.get("aileron_stations"),

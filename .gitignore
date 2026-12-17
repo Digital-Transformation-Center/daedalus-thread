@@ -2,6 +2,7 @@
 **/__pycache__/
 **/*.pyc
 **/*.FCBak
+**/*.3mf
 .pytest_cache/
 output/
 cad/output/

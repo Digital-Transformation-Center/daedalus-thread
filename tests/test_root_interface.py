@@ -125,3 +125,11 @@ def test_to_dict_includes_patterns():
     assert "cavity_mouth_wing" in data
     assert len(data["m2_pattern_wing_xz"]) == 2
     assert abs(data["cavity_depth"] - 10.0) < 1e-9
+
+
+def test_root_interface_defaults():
+    iface = RootInterface()
+    assert abs(iface.spar_diameter - 4.4) < 1e-9
+    assert abs(iface.spar_insertion_depth - 150.0) < 1e-9
+    assert abs(iface.insert_od - 3.1) < 1e-9
+    assert abs(iface.electronics_screw_dia - 2.0) < 1e-9

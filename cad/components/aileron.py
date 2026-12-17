@@ -10,6 +10,8 @@ except ImportError:  # Allow pure-Python span helpers without FreeCAD
 
 # One-piece print limit along the aileron span (Y). Change this to raise the cap.
 AILERON_MAX_LENGTH_MM = 200.0
+# Hinge pin bore sized for a standard 1.75 mm filament pin with FDM clearance.
+DEFAULT_HINGE_PIN_DIA_MM = 2.4
 
 
 def resolve_aileron_span(
@@ -56,7 +58,7 @@ class AileronGenerator:
         chord_ratio=0.25,
         hinge_gap=0.6,
         bevel_angle=35.0,
-        pin_dia=1.6,
+        pin_dia=DEFAULT_HINGE_PIN_DIA_MM,
         tab_count=3
     ):
         self.wg = wing_geom
@@ -177,7 +179,7 @@ class AileronGenerator:
         chord_out = self.wg.get_chord_at(self.y_end)
         min_chord = min(chord_in, chord_out)
         # Stay inside the hinge barrel so the barrel still intersects the skin.
-        tab_radius = max(2.5, self.pin_dia + 0.9)
+        tab_radius = max(2.5, self.pin_dia / 2.0 + 1.4)
         depth = max(0.8, 0.55 * tab_radius)
         rise = max(
             depth * math.tan(math.radians(self.bevel_angle)),
@@ -196,7 +198,7 @@ class AileronGenerator:
         total_span = span_vec.Length
         dir_vec = App.Vector(span_vec.x / total_span, span_vec.y / total_span, span_vec.z / total_span)
 
-        tab_radius = max(2.5, self.pin_dia + 0.9)
+        tab_radius = max(2.5, self.pin_dia / 2.0 + 1.4)
         pin_radius = self.pin_dia / 2.0
         intervals = self.tab_count * 2 + 1
         seg_len = total_span / intervals
@@ -212,7 +214,7 @@ class AileronGenerator:
         bore_start = p_in - (dir_vec * inboard_margin)
 
         pin_bore = Part.makeCylinder(
-            pin_radius + 0.15, # 0.15mm print clearance
+            pin_radius,
             pin_tunnel_length,
             bore_start,
             dir_vec

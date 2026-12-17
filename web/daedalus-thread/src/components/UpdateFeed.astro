@@ -40,30 +40,186 @@ const renderedEntries = await Promise.all(
 );
 ---
 
-<div style="margin-top: 1.5rem;">
+<div class="dt-update-feed">
 	{
 		renderedEntries.length === 0 ? (
 			<p>No updates published yet.</p>
 		) : (
-			renderedEntries.map(({ entry, Content, formattedDate }, index) => (
-				<div>
-					<div style="padding: 1.5rem 0;">
-						<div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem;">
-							{entry.data.badge && (
-								<Badge text={entry.data.badge} variant={entry.data.badgeVariant || 'note'} />
-							)}
-							{formattedDate && (
-								<span style="font-size: 0.85rem; font-family: monospace; opacity: 0.7;">
-									{formattedDate}
-								</span>
-							)}
+			renderedEntries.map(({ entry, Content, formattedDate }) => (
+				<details class="dt-update-card">
+					<summary class="dt-update-summary">
+						<div class="dt-update-meta-row">
+							<div class="dt-update-meta-left">
+								{entry.data.badge && (
+									<Badge text={entry.data.badge} variant={entry.data.badgeVariant || 'note'} />
+								)}
+								{formattedDate && <span class="dt-update-date">{formattedDate}</span>}
+							</div>
+							<span class="dt-update-toggle" aria-hidden="true">
+								<span class="dt-toggle-closed">Open update</span>
+								<span class="dt-toggle-open">Collapse</span>
+								<svg class="dt-chevron" viewBox="0 0 20 20" fill="currentColor" width="16" height="16">
+									<path
+										fill-rule="evenodd"
+										d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+										clip-rule="evenodd"
+									/>
+								</svg>
+							</span>
 						</div>
-						<h3>{entry.data.title}</h3>
+
+						<h3 class="dt-update-title">{entry.data.title}</h3>
+
+						{entry.data.description && (
+							<p class="dt-update-desc">{entry.data.description}</p>
+						)}
+
+						{entry.data.tags && entry.data.tags.length > 0 && (
+							<div class="dt-update-tags">
+								{entry.data.tags.map((tag: string) => (
+									<span class="dt-update-tag">{tag}</span>
+								))}
+							</div>
+						)}
+					</summary>
+
+					<div class="dt-update-body">
 						<Content components={{ SideBySide, Image, Badge, CadViewer, DigitalThreadFlow }} />
 					</div>
-					{index < renderedEntries.length - 1 && <hr />}
-				</div>
+				</details>
 			))
 		)
 	}
 </div>
+
+<style>
+	.dt-update-feed {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+		margin-top: 1.5rem;
+	}
+
+	.dt-update-card {
+		border: 1px solid var(--sl-color-hairline);
+		border-radius: 0.65rem;
+		background: var(--sl-color-bg-nav);
+		overflow: hidden;
+		transition: border-color 0.15s ease, box-shadow 0.15s ease;
+	}
+
+	.dt-update-card:hover {
+		border-color: var(--sl-color-accent);
+	}
+
+	.dt-update-card[open] {
+		border-color: var(--sl-color-accent);
+		box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+	}
+
+	.dt-update-summary {
+		list-style: none;
+		cursor: pointer;
+		padding: 1.15rem 1.35rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		user-select: none;
+	}
+
+	.dt-update-summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.dt-update-meta-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+	}
+
+	.dt-update-meta-left {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+	}
+
+	.dt-update-date {
+		font-size: 0.82rem;
+		font-family: ui-monospace, 'SF Mono', 'Menlo', 'Consolas', monospace;
+		color: var(--sl-color-gray-3);
+	}
+
+	.dt-update-toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		font-size: 0.78rem;
+		font-weight: 600;
+		color: var(--sl-color-accent-high);
+		white-space: nowrap;
+	}
+
+	.dt-toggle-open {
+		display: none;
+	}
+
+	.dt-update-card[open] .dt-toggle-closed {
+		display: none;
+	}
+
+	.dt-update-card[open] .dt-toggle-open {
+		display: inline;
+	}
+
+	.dt-chevron {
+		transition: transform 0.2s ease;
+	}
+
+	.dt-update-card[open] .dt-chevron {
+		transform: rotate(180deg);
+	}
+
+	.dt-update-title {
+		margin: 0.15rem 0 0 0 !important;
+		font-size: 1.2rem;
+		line-height: 1.3;
+		color: var(--sl-color-white);
+	}
+
+	.dt-update-desc {
+		margin: 0 !important;
+		font-size: 0.92rem;
+		line-height: 1.5;
+		color: var(--sl-color-gray-2);
+	}
+
+	.dt-update-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		margin-top: 0.2rem;
+	}
+
+	.dt-update-tag {
+		font-size: 0.72rem;
+		font-family: ui-monospace, 'SF Mono', 'Menlo', 'Consolas', monospace;
+		padding: 0.15rem 0.5rem;
+		border-radius: 999px;
+		background: var(--sl-color-bg);
+		border: 1px solid var(--sl-color-hairline);
+		color: var(--sl-color-gray-2);
+	}
+
+	.dt-update-body {
+		padding: 1.25rem 1.35rem 1.5rem 1.35rem;
+		border-top: 1px solid var(--sl-color-hairline);
+		background: var(--sl-color-bg);
+	}
+
+	.dt-update-body > :first-child {
+		margin-top: 0;
+	}
+</style>

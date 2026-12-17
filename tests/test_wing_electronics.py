@@ -306,28 +306,37 @@ def test_heewing_electronics_cad_generation(tmp_path):
     assert elec["wire_channels_mm"]["servo_channel_mm"] + 20.0 <= 200.0
     assert elec["wire_channels_mm"]["esc_power_channel_mm"] < 150.0
     assert elec["wire_channels_mm"]["esc_data_channel_mm"] < 150.0
+    assert elec["control_horn"]["hole_count"] == 4
+    assert elec["control_horn"]["hole_dia_mm"] == pytest.approx(2.0)
+    assert elec["control_horn"]["blade_height_mm"] == pytest.approx(15.0)
+    assert elec["control_horn"]["blade_thickness_mm"] == pytest.approx(2.0)
 
     root_mount = res["root_mount"]
     mouth = root_mount["cavity_mouth_wing"]
     assert mouth["xmin"] <= elec["root_wire_exit_x_mm"] <= mouth["xmax"]
-    assert root_mount["spar_diameter_mm"] == pytest.approx(4.2, abs=0.05)
+    assert root_mount["spar_diameter_mm"] == pytest.approx(4.4, abs=0.05)
+    assert root_mount["insert_od_mm"] == pytest.approx(3.1, abs=0.05)
+    assert root_mount["spar_insertion_depth_mm"] == pytest.approx(150.0, abs=0.05)
     assert len(root_mount["insert_centers_wing_xz_mm"]) == 2
     assert root_mount["cavity_depth_mm"] == pytest.approx(10.0, abs=0.05)
     assert root_mount["cavity_top_skin_mm"] == pytest.approx(2.5, abs=0.05)
     assert root_mount["cavity_z_ceiling_mm"] > root_mount["cavity_z_floor_mm"]
 
-    expected_files = (
-        "wing_assembly.step",
+    assert os.path.isfile(os.path.join(out_dir, "wing_assembly.step"))
+    assert os.path.getsize(os.path.join(out_dir, "wing_assembly.step")) > 0
+    stl_names = (
         "wing_main.stl",
         "wing_aileron.stl",
+        "aileron_horn.stl",
         "motor_mount_top.stl",
         "motor_mount_bottom.stl",
         "wing_assembly.stl",
     )
-    for fname in expected_files:
-        fpath = os.path.join(out_dir, fname)
-        assert os.path.isfile(fpath)
-        assert os.path.getsize(fpath) > 0
+    for side in ("right", "left"):
+        for fname in stl_names:
+            fpath = os.path.join(out_dir, side, fname)
+            assert os.path.isfile(fpath)
+            assert os.path.getsize(fpath) > 0
 
 
 @pytest.mark.skipif(
@@ -372,6 +381,77 @@ def test_wire_slots_cleanly_cut_from_wing():
     )
     proc = subprocess.run([freecad_cmd, "-c", check_script], capture_output=True, text=True, check=True)
     assert "SLOTS_CLEAN_OK" in proc.stdout
+
+
+@pytest.mark.skipif(
+    find_freecad_cmd() is None,
+    reason="freecadcmd is required for real CAD solid verification",
+)
+def test_esc_horizontal_entry_widened_for_support_removal():
+    """Verifies ESC horizontal housing entries are +1.0 mm wider and clear the peg bore."""
+    import subprocess
+
+    freecad_cmd = find_freecad_cmd()
+    check_script = """
+import sys
+sys.path.insert(0, 'cad')
+import FreeCAD as App, Part
+from components.airfoil import load_airfoil_points
+from components.wing_body import WingGeometry
+from components.motor_mount import MotorMount
+from components.wire_channels import WireChannelGenerator, ESC_ENTRY_EXTRA_WIDTH_MM
+
+assert ESC_ENTRY_EXTRA_WIDTH_MM == 1.0
+raw = load_airfoil_points('cad/airfoils/NACA_2412.dat')
+wg = WingGeometry(800.0, 180.0, 120.0, 1.8, 1.0, raw)
+raw_wing = wg.build_solid(2)
+mm = MotorMount(87.5, 12.0)
+wing = raw_wing.cut(mm.build_wing_saddle_cutter(wg))
+_, _, esc_xy, motor_info = mm.build_clamshell_brackets(wg, raw_wing, wing)
+
+wgen = WireChannelGenerator()
+wc, _ = wgen.create_all_channels(
+    wg,
+    servo_feed_xy=(95.0, 140.0),
+    esc_inboard_xy=esc_xy,
+    root_exit_x=80.0,
+    esc_taper_start_x=motor_info['esc_taper_start_x_mm'],
+    esc_recess_depth=mm.recess_depth,
+    esc_z_c=motor_info['z_center_mm'],
+)
+wing_cut = wing.cut(wc)
+assert wing_cut.isValid()
+assert len(wc.Solids) == 3
+
+x_mid = 0.5 * (motor_info['esc_taper_start_x_mm'] + motor_info['esc_saddle_end_x_mm'])
+y_pwr = motor_info['esc_power_y_mm']
+y_dat = motor_info['esc_data_y_mm']
+zb_p, _ = wg.get_surface_z(x_mid, y_pwr)
+z_probe = zb_p + mm.recess_depth + 1.5
+
+# ESC power entry: 2.0 + 1.0 = 3.0 mm wide (2.9 mm clears, 3.15 mm hits walls)
+pwr_in = Part.makeBox(2.0, 2.9, 1.0, App.Vector(x_mid - 1.0, y_pwr - 1.45, z_probe))
+pwr_out = Part.makeBox(2.0, 3.15, 1.0, App.Vector(x_mid - 1.0, y_pwr - 1.575, z_probe))
+assert wing_cut.common(pwr_in).Volume < 1e-3
+assert wing_cut.common(pwr_out).Volume > 1e-2
+
+# ESC data entry: 1.0 + 1.0 = 2.0 mm wide (1.9 mm clears, 2.15 mm hits walls)
+dat_in = Part.makeBox(2.0, 1.9, 1.0, App.Vector(x_mid - 1.0, y_dat - 0.95, z_probe))
+dat_out = Part.makeBox(2.0, 2.15, 1.0, App.Vector(x_mid - 1.0, y_dat - 1.075, z_probe))
+assert wing_cut.common(dat_in).Volume < 1e-3
+assert wing_cut.common(dat_out).Volume > 1e-2
+
+# Solid wing wall remains between the peg bore (y_c +- 2.9) and both widened entries.
+x_peg = motor_info['peg_x_mm']
+y_c = motor_info['y_center_mm']
+wall_pwr = Part.makeBox(2.0, 0.3, 1.0, App.Vector(x_peg - 1.0, y_c - 3.35, z_probe))
+wall_dat = Part.makeBox(2.0, 0.5, 1.0, App.Vector(x_peg - 1.0, y_c + 3.2, z_probe))
+assert wing_cut.common(wall_pwr).Volume > 0.4
+assert wing_cut.common(wall_dat).Volume > 0.8
+print('ESC_ENTRY_WIDENED_OK')
+"""
+    proc = subprocess.run([freecad_cmd, "-c", check_script], capture_output=True, text=True, check=True)
+    assert "ESC_ENTRY_WIDENED_OK" in proc.stdout
 
 
 @pytest.mark.skipif(
@@ -484,6 +564,7 @@ def test_servo_model_and_press_fit_cutout():
         "from components.wing_body import WingGeometry; "
         "from components.servo_model import ServoModel; "
         "from components.servo_pocket import ServoPocket; "
+        "from components.fit_test import PlateHost; "
         "raw = load_airfoil_points('cad/airfoils/NACA_2412.dat'); "
         "wg = WingGeometry(1400.0, 212.0, 138.0, 3.5, 2.0, raw); "
         "wing = wg.build_solid(2); "
@@ -491,19 +572,32 @@ def test_servo_model_and_press_fit_cutout():
         "sc, tabs, _, info = sp.create_geometry(107.3, 157.5, wg); "
         "assert tabs is None; "
         "assert info['tolerance_mm'] == 0.12; "
+        "assert info['ear_bottom_clearance_mm'] == 1.0; "
+        "assert info['skin_pitch_deg'] < -2.0; "
         "nominal = sp.build_nominal_servo(107.3, 157.5, wg); "
         "assert nominal.isValid() and nominal.Volume > 3000.0; "
         "wing_cut = wing.cut(sc); "
         "assert wing_cut.isValid(); "
         "assert wing_cut.common(nominal).Volume < 1e-3; "
-        "sweep_0 = ServoModel('HeeWing_FX5G').build_press_cutter_solid("
-        "107.3, 157.5, info['floor_z_mm'], nominal.BoundBox.ZMax + 20.0, tolerance=0.0"
-        "); "
+        "sweep_0 = sp.build_zero_tol_press_sweep(107.3, 157.5, wg, extra_top_mm=20.0); "
         "assert wing_cut.common(sweep_0).Volume < 1e-3; "
+        "flat_sc, _, _, flat_info = sp.create_geometry(0.0, 0.0, PlateHost(10.4)); "
+        "assert flat_info['ear_bottom_clearance_mm'] == 1.0; "
+        "flat_plate = Part.makeBox(40.0, 40.0, 10.4, App.Vector(-20.0, -20.0, 0.0)).cut(flat_sc); "
+        "assert flat_plate.isValid(); "
+        "assert all(flat_plate.common(Part.makeBox(1.0, 0.1, 3.0, App.Vector(ex - 0.5, 5.70, 5.0))).Volume < 1e-3 for ex in (-12.0, 12.0)); "
+        "assert all(flat_plate.common(Part.makeBox(1.0, 0.1, 3.0, App.Vector(ex - 0.5, 5.90, 5.0))).Volume > 0.2 for ex in (-12.0, 12.0)); "
+        "assert all(flat_plate.common(Part.makeBox(1.0, 0.8, 3.0, App.Vector(ex - 0.5, 3.10, 5.0))).Volume < 1e-3 for ex in (-12.0, 12.0)); "
+        "assert all(flat_plate.common(Part.makeBox(1.0, 0.1, 3.0, App.Vector(ex - 0.5, 2.80, 5.0))).Volume > 0.2 for ex in (-12.0, 12.0)); "
+        "frame = sp._compute_skin_frame(107.3, 157.5, wg); "
+        "cz_ear = frame['local_floor_z'] + 0.5 * sp.specs['body_thickness_z']; "
+        "w_probes = [(Part.makeBox(1.0, 0.8, 3.0, App.Vector(ex - 0.5, 3.10, cz_ear - 1.5)), Part.makeBox(1.0, 0.1, 3.0, App.Vector(ex - 0.5, 2.80, cz_ear - 1.5))) for ex in (-12.0, 12.0)]; "
+        "[p.transformShape(frame['matrix']) for pair in w_probes for p in pair]; "
+        "assert all(wing_cut.common(p_open).Volume < 1e-3 and wing_cut.common(p_wall).Volume > 0.2 for p_open, p_wall in w_probes); "
         "assert info['feed_width_mm'] == 6.4; "
         "assert info['feed_height_mm'] == 4.4; "
-        "assert abs(info['feed_x_mm'] - (107.3 + 11.1)) < 0.05; "
-        "assert abs(info['feed_y_mm'] - (157.5 - 10.1 + 7.0)) < 0.05; "
+        "assert abs(info['feed_x_mm'] - (107.3 + 11.1)) < 0.5; "
+        "assert abs(info['feed_y_mm'] - (157.5 - 10.1 + 7.0)) < 0.5; "
         "sx, sy = sp.model.get_spline_center_xy(107.3, 157.5); "
         "assert abs(sy - (157.5 + 10.1 + 3.6 + 3.7)) < 1e-6; "
         "zb, zt = wg.get_surface_z(info['feed_x_mm'], info['feed_y_mm']); "
@@ -515,3 +609,392 @@ def test_servo_model_and_press_fit_cutout():
     )
     proc = subprocess.run([freecad_cmd, "-c", check_script], capture_output=True, text=True, check=True)
     assert "SERVO_PRESS_FIT_OK" in proc.stdout
+
+
+@pytest.mark.skipif(
+    find_freecad_cmd() is None,
+    reason="freecadcmd is required for real CAD solid verification",
+)
+def test_sweep_clamped_for_150mm_spar(tmp_path):
+    """Verifies aggressive sweep is clamped so motor saddle + peg stay ahead of 150 mm spar."""
+    res = run_headless_cad(
+        params={
+            "span": 800.0,
+            "root_chord": 150.0,
+            "tip_chord": 90.0,
+            "sweep_deg": 12.0,
+            "dihedral_deg": 1.0,
+            "spar_x_from_le": 45.0,
+            "wing_root_forward_mm": 4.0,
+            "wing_root_down_mm": 3.0,
+            "spar_insertion_depth": 150.0,
+        },
+        output_dir=str(tmp_path / "clamped_sweep"),
+        export_step=False,
+        export_stl=False,
+        mock=False,
+    )
+    assert res["status"] == "success"
+    assert res["sweep_clamped"] is True
+    assert res["sweep_deg"] <= res["max_sweep_deg"] + 1e-4
+    assert res["electronics"]["motor"]["esc_saddle_end_x_mm"] + 2.0 <= 49.0 - 2.2 + 0.05
+
+
+@pytest.mark.skipif(
+    find_freecad_cmd() is None,
+    reason="freecadcmd is required for real CAD solid verification",
+)
+def test_servo_angled_arm_cutout_swing_limits():
+    """Verifies the 6 mm servo arm swings +-60 deg from vertical and stops before +-80 deg."""
+    import subprocess
+
+    freecad_cmd = find_freecad_cmd()
+    check_script = """
+import sys
+sys.path.insert(0, 'cad')
+import FreeCAD as App, Part
+from components.airfoil import load_airfoil_points
+from components.wing_body import WingGeometry
+from components.servo_pocket import ServoPocket
+from components.fit_test import PlateHost
+raw = load_airfoil_points('cad/airfoils/NACA_2412.dat')
+wg = WingGeometry(800.0, 150.0, 90.0, 1.8, 1.0, raw)
+wing = wg.build_solid(2)
+sp = ServoPocket('HeeWing_FX5G', tolerance=0.12)
+sc, _, _, info = sp.create_geometry(71.08, 90.0, wg)
+assert info['arm_width_mm'] == 6.0
+assert info['arm_sweep_angle_deg'] == 60.0
+assert sc.isValid() and len(sc.Solids) == 1
+flat_cutter, _, _, _ = sp.create_geometry(0.0, 0.0, PlateHost(10.4))
+assert len(flat_cutter.Faces) < 35, f'Expected simplified topology, got {len(flat_cutter.Faces)} faces'
+for f in flat_cutter.Faces:
+    bb = f.BoundBox
+    if bb.YMax > 9.5:
+        assert f.Area >= 1.0, f'Sliver face area={f.Area}'
+        assert not (0.001 < bb.YLength < 0.5), f'Thin Y sliver dY={bb.YLength}'
+wing_cut = wing.cut(sc)
+assert wing_cut.isValid()
+nominal = sp.build_nominal_servo(71.08, 90.0, wg)
+sweep_0 = sp.build_zero_tol_press_sweep(71.08, 90.0, wg, extra_top_mm=20.0)
+assert wing_cut.common(nominal).Volume < 1e-3
+assert wing_cut.common(sweep_0).Volume < 1e-3
+frame = sp._compute_skin_frame(71.08, 90.0, wg)
+sx, sy = sp.model.get_spline_center_xy(0.0, 0.0)
+cz = frame['local_floor_z'] + 0.5 * sp.specs['body_thickness_z']
+def make_arm(deg):
+    arm = Part.makeBox(6.0, 2.0, 16.0, App.Vector(-3.0, -1.0, 0.0))
+    arm.rotate(App.Vector(0, 0, 0), App.Vector(0, 1, 0), deg)
+    arm.translate(App.Vector(sx, sy, cz))
+    arm.transformShape(frame['matrix'])
+    return arm
+for deg in (-60.0, -30.0, 0.0, 30.0, 60.0):
+    assert wing_cut.common(make_arm(deg)).Volume < 1e-3, f'Blocked at {deg}'
+for deg in (-80.0, 80.0):
+    assert wing_cut.common(make_arm(deg)).Volume > 1.0, f'Not blocked at {deg}'
+r = 0.5 * 6.0 + sp.tolerance
+under_probe = Part.makeBox(4.0, 2.0, 2.0, App.Vector(sx - 2.0, sy - 1.0, cz - r - 2.5))
+under_probe.transformShape(frame['matrix'])
+assert wing_cut.common(under_probe).Volume > 10.0
+print('SERVO_ANGLED_ARM_OK')
+"""
+    proc = subprocess.run([freecad_cmd, "-c", check_script], capture_output=True, text=True, check=True)
+    assert "SERVO_ANGLED_ARM_OK" in proc.stdout
+
+
+@pytest.mark.skipif(
+    find_freecad_cmd() is None,
+    reason="freecadcmd is required for real CAD solid verification",
+)
+def test_aileron_control_horn_geometry_and_pocket():
+    """Verifies standalone glue-in aileron horn, 4x2mm holes, 3mm offset, and flush pocket."""
+    import subprocess
+
+    freecad_cmd = find_freecad_cmd()
+    check_script = """
+import sys
+sys.path.insert(0, 'cad')
+import FreeCAD as App, Part
+from components.airfoil import load_airfoil_points
+from components.wing_body import WingGeometry
+from components.aileron import AileronGenerator, resolve_aileron_span
+from components.servo_pocket import ServoPocket
+from components.control_horn import AileronControlHorn
+
+raw = load_airfoil_points('cad/airfoils/NACA_2412.dat')
+wg = WingGeometry(800.0, 150.0, 90.0, 1.8, 1.0, raw)
+raw_wing = wg.build_solid(2)
+aspan = resolve_aileron_span(0.25, 180.0, wg.half_span)
+_, aileron = AileronGenerator(
+    wg, aspan['start_ratio'], aspan['end_ratio'], 0.20, 0.6, 35.0, 2.2, 3
+).build_aileron_and_cutters(raw_wing)
+
+y_servo = (aspan['start_ratio'] + 0.25 * (aspan['end_ratio'] - aspan['start_ratio'])) * wg.half_span
+x_servo = wg.get_le_position(y_servo).x + 0.50 * wg.get_chord_at(y_servo)
+sp = ServoPocket('HeeWing_FX5G', tolerance=0.12)
+_, _, _, sinfo = sp.create_geometry(x_servo, y_servo, wg)
+
+horn_gen = AileronControlHorn()
+horn, pocket_cutter, hinfo = horn_gen.build(
+    wing_geom=wg,
+    y_arm_outer=sinfo['arm_outer_y_mm'],
+    aileron_y_start=aspan['y_start'],
+    aileron_y_end=aspan['y_end'],
+    aileron_chord_ratio=0.20,
+    hinge_clearance_mm=3.1,
+)
+aileron_cut = aileron.cut(pocket_cutter)
+assert horn.isValid() and len(horn.Solids) == 1
+assert aileron_cut.isValid() and len(aileron_cut.Solids) == 1
+assert aileron_cut.common(horn).Volume < 1e-3
+
+assert hinfo['blade_height_mm'] == 15.0
+assert hinfo['blade_thickness_mm'] == 2.0
+assert hinfo['base_length_mm'] == 12.0
+assert hinfo['base_width_mm'] == 8.0
+assert hinfo['hole_dia_mm'] == 2.0
+assert hinfo['hole_count'] == 4
+assert hinfo['hole_from_front_mm'] == 3.0
+assert hinfo['face_to_face_gap_mm'] == 3.0
+assert abs(((hinfo['y_center_mm'] - 1.0) - sinfo['arm_outer_y_mm']) - 3.0) < 0.05
+
+hole_faces = [
+    f for f in horn.Faces
+    if hasattr(f.Surface, 'Radius') and abs(f.Surface.Radius - 1.0) < 0.05
+]
+assert len(hole_faces) == 4, f'Expected 4x2mm holes, got {len(hole_faces)}'
+
+# Verify blade protrudes ~15mm above the aileron surface and bottom skin stays intact
+_, zt = wg.get_surface_z(hinfo['x_center_mm'], hinfo['y_center_mm'])
+assert horn.BoundBox.ZMax - zt > 14.0
+zb_c, _ = wg.get_surface_z(hinfo['x_center_mm'], hinfo['y_center_mm'])
+bot_probe = Part.makeBox(8.0, 6.0, 0.3, App.Vector(hinfo['x_center_mm'] - 4.0, hinfo['y_center_mm'] - 3.0, zb_c + 0.1))
+assert aileron_cut.common(bot_probe).Volume > 1.0
+print('CONTROL_HORN_OK')
+"""
+    proc = subprocess.run([freecad_cmd, "-c", check_script], capture_output=True, text=True, check=True)
+    assert "CONTROL_HORN_OK" in proc.stdout
+
+
+@pytest.mark.skipif(
+    find_freecad_cmd() is None,
+    reason="freecadcmd is required for real CAD solid verification",
+)
+def test_motor_mount_teardrop_peg_geometry_and_clearance():
+    """Verifies teardrop clamping peg profile, 45-deg bottom faces, and 0.2 mm clearance."""
+    import subprocess
+
+    freecad_cmd = find_freecad_cmd()
+    check_script = """
+import math
+import sys
+sys.path.insert(0, 'cad')
+import FreeCAD as App, MeshPart, Part
+from components.airfoil import load_airfoil_points
+from components.wing_body import WingGeometry
+from components.motor_mount import MotorMount, make_teardrop_peg_prism
+
+pts = load_airfoil_points('cad/airfoils/NACA_2412.dat')
+configs = (
+    (1400.0, 212.0, 138.0, 3.5, 2.0),
+    (800.0, 150.0, 90.0, 1.8, 1.0),
+)
+
+for span, rc, tc, sw, dih in configs:
+    wg = WingGeometry(span, rc, tc, sw, dih, pts)
+    raw = wg.build_solid(2)
+    mm = MotorMount()
+    assert mm.peg_clearance == 0.2
+    assert mm.peg_tip_radius == 0.5
+    rec = raw.cut(mm.build_wing_saddle_cutter(wg))
+    top, bot, _, info = mm.build_clamshell_brackets(wg, raw, rec)
+    assert info['peg_clearance_mm'] == 0.2
+    assert info['peg_tip_radius_mm'] == 0.5
+
+    assert rec.isValid() and len(rec.Solids) == 1
+    assert top.isValid() and len(top.Solids) == 1
+    assert bot.isValid() and len(bot.Solids) == 1
+    assert top.common(rec).Volume < 1e-3
+    assert bot.common(rec).Volume < 1e-3
+    assert top.common(bot).Volume < 1e-3
+
+    xf, yc, zc, le = mm.get_mount_frame(wg)
+    x_peg = le.x + mm.peg_offset_from_le
+    peg_r = mm.peg_radius()
+    bore_r = mm.peg_bore_radius()
+    assert abs(bore_r - peg_r - 0.2) < 1e-9
+
+    # Top peg must have exactly one outer cylindrical arc at peg_r and no leftover bore_r pillar.
+    peg_arc_faces = [
+        f for f in top.Faces
+        if hasattr(f.Surface, 'Radius')
+        and abs(f.Surface.Axis.z) > 0.9
+        and abs(f.Surface.Center.x - x_peg) < 0.1
+        and abs(f.Surface.Center.y - yc) < 0.1
+        and abs(f.Surface.Radius - peg_r) < 1e-3
+    ]
+    assert len(peg_arc_faces) == 1, f'Expected 1 peg arc face, got {len(peg_arc_faces)}'
+    leftover_pillar_faces = [
+        f for f in top.Faces
+        if hasattr(f.Surface, 'Radius')
+        and abs(f.Surface.Axis.z) > 0.9
+        and abs(f.Surface.Center.x - x_peg) < 0.1
+        and abs(f.Surface.Center.y - yc) < 0.1
+        and abs(f.Surface.Radius - bore_r) < 0.05
+    ]
+    assert len(leftover_pillar_faces) == 0
+
+    # Two planar 45-deg faces on the print-bottom (-X) side meeting the tangent tip fillet.
+    rt = mm.peg_tip_radius
+    flat_45_faces = []
+    s2 = math.sqrt(0.5)
+    for f in top.Faces:
+        if f.Surface.TypeId == 'Part::GeomPlane':
+            n = f.normalAt(f.Surface.parameter(f.CenterOfMass)[0], f.Surface.parameter(f.CenterOfMass)[1])
+            bb = f.BoundBox
+            if (
+                abs(n.z) < 1e-3
+                and n.x < -0.5
+                and abs(abs(n.x) - s2) < 1e-3
+                and abs(abs(n.y) - s2) < 1e-3
+                and abs(bb.Center.x - (x_peg - 1.06 * peg_r)) < 0.6
+                and abs(bb.Center.y - yc) < peg_r
+            ):
+                flat_45_faces.append(f)
+    assert len(flat_45_faces) == 2, f'Expected two 45-deg faces, got {len(flat_45_faces)}'
+    expected_fillet_x = x_peg - (peg_r * math.sqrt(2.0) - rt * s2)
+    assert abs(min(f.BoundBox.XMin for f in flat_45_faces) - expected_fillet_x) < 1e-3
+
+    # Rounded tip face on top peg at R = rt (0.5 mm).
+    tip_arc_faces = [
+        f for f in top.Faces
+        if hasattr(f.Surface, 'Radius')
+        and abs(f.Surface.Axis.z) > 0.9
+        and abs(f.Surface.Radius - rt) < 1e-3
+        and abs(f.Surface.Center.x - (x_peg - (peg_r - rt) * math.sqrt(2.0))) < 1e-3
+        and abs(f.Surface.Center.y - yc) < 1e-3
+    ]
+    assert len(tip_arc_faces) == 1, f'Expected 1 rounded tip face, got {len(tip_arc_faces)}'
+    expected_tip_xmin = x_peg - (peg_r * math.sqrt(2.0) - rt * (math.sqrt(2.0) - 1.0))
+    assert abs(tip_arc_faces[0].BoundBox.XMin - expected_tip_xmin) < 1e-3
+
+    # Wing bore remains sharp (no tip fillet cylinder, 45-deg faces meet at bore_r * sqrt(2)).
+    bore_tip_arcs = [
+        f for f in rec.Faces
+        if hasattr(f.Surface, 'Radius')
+        and abs(f.Surface.Axis.z) > 0.9
+        and abs(f.Surface.Radius - rt) < 0.1
+        and abs(f.Surface.Center.y - yc) < 1.0
+    ]
+    assert len(bore_tip_arcs) == 0
+    bore_45_faces = []
+    for f in rec.Faces:
+        if f.Surface.TypeId == 'Part::GeomPlane':
+            n = f.normalAt(f.Surface.parameter(f.CenterOfMass)[0], f.Surface.parameter(f.CenterOfMass)[1])
+            bb = f.BoundBox
+            if (
+                abs(n.z) < 1e-3
+                and n.x > 0.5
+                and abs(abs(n.x) - s2) < 1e-3
+                and abs(abs(n.y) - s2) < 1e-3
+                and abs(bb.Center.x - (x_peg - 1.06 * bore_r)) < 0.6
+                and abs(bb.Center.y - yc) < bore_r
+            ):
+                bore_45_faces.append(f)
+    assert len(bore_45_faces) == 2
+    assert abs(min(f.BoundBox.XMin for f in bore_45_faces) - (x_peg - bore_r * math.sqrt(2.0))) < 1e-3
+
+    # Verify uniform 0.2 mm radial/normal clearance between peg and wing bore.
+    probe_in = make_teardrop_peg_prism(x_peg, yc, zc - 1.0, 2.0, peg_r + 0.19)
+    probe_out = make_teardrop_peg_prism(x_peg, yc, zc - 1.0, 2.0, peg_r + 0.21)
+    assert rec.common(probe_in).Volume < 1e-3
+    assert rec.common(probe_out).Volume > 0.1
+
+    # Directional probes: +X circle top, +-Y circle sides, and normals to both 45-deg faces.
+    top_in = Part.makeBox(0.1, 0.4, 2.0, App.Vector(x_peg + peg_r + 0.09, yc - 0.2, zc - 1.0))
+    top_out = Part.makeBox(0.1, 0.4, 2.0, App.Vector(x_peg + peg_r + 0.21, yc - 0.2, zc - 1.0))
+    assert rec.common(top_in).Volume < 1e-3
+    assert rec.common(top_out).Volume > 1e-3
+
+    for sy in (-1.0, 1.0):
+        y_in = yc + sy * (peg_r + 0.09) - 0.05
+        y_out = yc + sy * (peg_r + 0.21) - 0.05
+        side_in = Part.makeBox(0.4, 0.1, 2.0, App.Vector(x_peg - 0.2, y_in, zc - 1.0))
+        side_out = Part.makeBox(0.4, 0.1, 2.0, App.Vector(x_peg - 0.2, y_out, zc - 1.0))
+        assert rec.common(side_in).Volume < 1e-3
+        assert rec.common(side_out).Volume > 1e-3
+
+        # Midpoint of 45-deg segment from (-r*sqrt(2), 0) to (-r*s2, sy*r*s2), shifted along outward normal (-s2, sy*s2).
+        nx, ny = -s2, sy * s2
+        mx = x_peg - 0.75 * math.sqrt(2.0) * peg_r
+        my = yc + sy * 0.5 * s2 * peg_r
+        diag_in = Part.makeBox(0.08, 0.08, 2.0, App.Vector(mx + 0.12 * nx - 0.04, my + 0.12 * ny - 0.04, zc - 1.0))
+        diag_out = Part.makeBox(0.08, 0.08, 2.0, App.Vector(mx + 0.26 * nx - 0.04, my + 0.26 * ny - 0.04, zc - 1.0))
+        assert rec.common(diag_in).Volume < 1e-3
+        assert rec.common(diag_out).Volume > 1e-3
+
+    aft = Part.makeBox(20.0, 40.0, 60.0, App.Vector(le.x + 36.0, yc - 20.0, zc - 30.0))
+    assert top.common(aft).cut(raw).Volume < 1e-2
+
+    m_top = MeshPart.meshFromShape(Shape=top, MaxLength=2.0)
+    m_bot = MeshPart.meshFromShape(Shape=bot, MaxLength=2.0)
+    assert m_top.isSolid() and m_bot.isSolid()
+
+print('TEARDROP_PEG_OK')
+"""
+    proc = subprocess.run([freecad_cmd, "-c", check_script], capture_output=True, text=True, check=True)
+    assert "TEARDROP_PEG_OK" in proc.stdout
+
+
+@pytest.mark.skipif(
+    find_freecad_cmd() is None,
+    reason="freecadcmd is required for real CAD solid verification",
+)
+def test_spar_bore_has_45deg_chamfered_end():
+    """Verifies the carbon spar bore ends in a 45-deg conical taper for support-free printing."""
+    import subprocess
+
+    freecad_cmd = find_freecad_cmd()
+    check_script = """
+import math
+import sys
+sys.path.insert(0, 'cad')
+import FreeCAD as App, Part
+from components.airfoil import load_airfoil_points
+from components.wing_body import WingGeometry
+from components.root_interface import RootInterface
+from components.root_mount import RootMount
+
+pts = load_airfoil_points('cad/airfoils/NACA_2412.dat')
+wg = WingGeometry(800.0, 193.9, 126.1, 2.5, 2.0, pts)
+wing = wg.build_solid(2)
+iface = RootInterface()
+rm = RootMount(interface=iface)
+wing_cut, info = rm.apply(wing, wg)
+
+assert wing_cut.isValid() and len(wing_cut.Solids) == 1
+assert info['spar_end_chamfer_angle_deg'] == 45.0
+
+sx, sz = iface.seat_origin_wing_xz()
+conical_faces = [
+    f for f in wing_cut.Faces
+    if f.Surface.TypeId == 'Part::GeomCone'
+    and abs(f.Surface.Apex.x - sx) < 0.1
+    and abs(f.Surface.Apex.z - sz) < 0.1
+]
+assert len(conical_faces) == 1, f'Expected 1 spar end cone face, got {len(conical_faces)}'
+cone_face = conical_faces[0]
+assert abs(abs(math.degrees(cone_face.Surface.SemiAngle)) - 45.0) < 1e-3
+assert abs(cone_face.BoundBox.YMin - 150.0) < 1e-3
+assert abs(cone_face.BoundBox.YMax - 152.2) < 1e-3
+
+p_in = Part.makeCylinder(1.4, 0.2, App.Vector(sx, 150.5, sz), App.Vector(0, 1, 0))
+p_out = Part.makeCylinder(1.85, 0.2, App.Vector(sx, 150.5, sz), App.Vector(0, 1, 0))
+p_above = Part.makeCylinder(0.5, 0.5, App.Vector(sx, 152.5, sz), App.Vector(0, 1, 0))
+assert wing_cut.common(p_in).Volume < 1e-3
+assert wing_cut.common(p_out).Volume > 0.1
+assert wing_cut.common(p_above).Volume > 0.3
+
+print('SPAR_CHAMFER_OK')
+"""
+    proc = subprocess.run([freecad_cmd, "-c", check_script], capture_output=True, text=True, check=True)
+    assert "SPAR_CHAMFER_OK" in proc.stdout

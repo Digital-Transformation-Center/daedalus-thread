@@ -64,7 +64,11 @@ def run_checks(output_dir=None, alternate_spar_x=55.0):
     reports = []
 
     for spar_x in (45.0, float(alternate_spar_x)):
-        iface = RootInterface(spar_x_from_le=spar_x)
+        iface = RootInterface(
+            spar_x_from_le=spar_x,
+            spar_insertion_depth=150.0,
+            wing_root_down_mm=3.0,
+        )
         case_dir = os.path.join(output_dir, f"spar_{spar_x:.0f}")
         os.makedirs(case_dir, exist_ok=True)
 
@@ -89,7 +93,7 @@ def run_checks(output_dir=None, alternate_spar_x=55.0):
             "aileron_chord": 0.2,
             "hinge_gap": 0.6,
             "bevel_angle": 35.0,
-            "pin_dia": 1.6,
+            "pin_dia": 2.4,
             "tab_count": 3,
             "servo_type": "HeeWing_FX5G",
             "servo_span_offset_ratio": 0.25,
@@ -98,10 +102,10 @@ def run_checks(output_dir=None, alternate_spar_x=55.0):
             "motor_protrusion": 12.0,
             "spar_x_from_le": spar_x,
             "spar_z_above_chord": 0.0,
-            "spar_insertion_depth": 40.0,
+            "spar_insertion_depth": 150.0,
             "buffer_thickness": iface.buffer_thickness,
             "wing_root_forward_mm": iface.wing_root_forward_mm,
-            "wing_root_down_mm": iface.wing_root_down_mm,
+            "wing_root_down_mm": 3.0,
         }
         wing_result = generate_wing(
             params=wing_params,
@@ -129,34 +133,81 @@ def run_checks(output_dir=None, alternate_spar_x=55.0):
         clip_solids = build_mount_solids(interface=iface)
         mount_in_wing = orient_shape_for_wing(clip_solids["mount_shape"], iface)
 
-        # 1) Spar bore in the wing, on the shared axis.
+        # 1) Spar bore in the wing and mount bracket, on the shared axis (4.4 mm).
         seat_x, seat_z = iface.seat_origin_wing_xz()
-        probe = Part.makeCylinder(
-            iface.spar_radius * 0.8,
-            iface.spar_insertion_depth * 0.8,
+        wing_spar_len = iface.spar_insertion_depth - 1.0
+        wing_spar_open = Part.makeCylinder(
+            0.5 * 4.3,
+            wing_spar_len,
             App.Vector(seat_x, 0.5, seat_z),
             App.Vector(0.0, 1.0, 0.0),
         )
-        spar_overlap = wing_solid.common(probe).Volume
+        spar_overlap = wing_solid.common(wing_spar_open).Volume
         if spar_overlap > VOLUME_TOL_MM3:
             failures.append(
-                f"spar={spar_x}: wing spar bore not open "
+                f"spar={spar_x}: wing spar bore not open at 4.3 mm to "
+                f"{iface.spar_insertion_depth:.1f} mm depth "
                 f"(overlap={spar_overlap:.3f} mm3)"
             )
+        wing_spar_closed = Part.makeCylinder(
+            0.5 * 4.5,
+            wing_spar_len,
+            App.Vector(seat_x, 0.5, seat_z),
+            App.Vector(0.0, 1.0, 0.0),
+        )
+        if wing_solid.common(wing_spar_closed).Volume <= VOLUME_TOL_MM3:
+            failures.append(
+                f"spar={spar_x}: wing spar bore is oversized (4.5 mm probe did not hit wall)"
+            )
 
-        # 2) Heat-set pockets in the wing.
+        mount_spar_open = Part.makeCylinder(
+            0.5 * 4.3,
+            7.5,
+            App.Vector(seat_x, -8.0, seat_z),
+            App.Vector(0.0, 1.0, 0.0),
+        )
+        mount_spar_overlap = mount_in_wing.common(mount_spar_open).Volume
+        if mount_spar_overlap > VOLUME_TOL_MM3:
+            failures.append(
+                f"spar={spar_x}: mount bracket spar bore not open at 4.3 mm "
+                f"(overlap={mount_spar_overlap:.3f} mm3)"
+            )
+        mount_spar_closed = Part.makeCylinder(
+            0.5 * 4.5,
+            7.5,
+            App.Vector(seat_x, -8.0, seat_z),
+            App.Vector(0.0, 1.0, 0.0),
+        )
+        if mount_in_wing.common(mount_spar_closed).Volume <= VOLUME_TOL_MM3:
+            failures.append(
+                f"spar={spar_x}: mount bracket spar bore is oversized (4.5 mm probe did not hit wall)"
+            )
+
+        # 2) Heat-set pockets in the wing (3.1 mm default diameter).
+        insert_open_dia = iface.insert_od - 0.1
+        insert_closed_dia = iface.insert_od + 0.1
         for i, (x_w, z_w) in enumerate(iface.m2_pattern_wing_xz()):
-            insert_probe = Part.makeCylinder(
-                0.5 * iface.insert_od * 0.85,
-                iface.insert_depth * 0.8,
+            insert_open = Part.makeCylinder(
+                0.5 * insert_open_dia,
+                iface.insert_depth - 0.4,
                 App.Vector(x_w, 0.2, z_w),
                 App.Vector(0.0, 1.0, 0.0),
             )
-            overlap = wing_solid.common(insert_probe).Volume
+            overlap = wing_solid.common(insert_open).Volume
             if overlap > VOLUME_TOL_MM3:
                 failures.append(
-                    f"spar={spar_x}: insert pocket {i} missing/misaligned "
+                    f"spar={spar_x}: insert pocket {i} not open at {insert_open_dia:.1f} mm "
                     f"(overlap={overlap:.3f} mm3)"
+                )
+            insert_closed = Part.makeCylinder(
+                0.5 * insert_closed_dia,
+                iface.insert_depth - 0.4,
+                App.Vector(x_w, 0.2, z_w),
+                App.Vector(0.0, 1.0, 0.0),
+            )
+            if wing_solid.common(insert_closed).Volume <= VOLUME_TOL_MM3:
+                failures.append(
+                    f"spar={spar_x}: insert pocket {i} is oversized ({insert_closed_dia:.1f} mm probe did not hit wall)"
                 )
             wing_xz = iface.bracket_xz_to_wing_xz(iface.m2_pattern_bracket_xz()[i])
             err = math.hypot(wing_xz[0] - x_w, wing_xz[1] - z_w)
@@ -260,6 +311,33 @@ def run_checks(output_dir=None, alternate_spar_x=55.0):
                     break
             if not recess_open:
                 failures.append(f"spar={spar_x}: M2 head recess {i} missing in the clip")
+
+        # 6) Electronics-interface screw holes in the mount bracket (2.0 mm diameter).
+        for i, (x_b, z_b) in enumerate(iface.electronics_screw_xy):
+            x_e, z_e = iface.bracket_xz_to_wing_xz((x_b, z_b))
+            elec_open = Part.makeCylinder(
+                0.5 * 1.9,
+                6.0,
+                App.Vector(x_e, -6.5, z_e),
+                App.Vector(0.0, 1.0, 0.0),
+            )
+            elec_overlap = mount_in_wing.common(elec_open).Volume
+            if elec_overlap > VOLUME_TOL_MM3:
+                failures.append(
+                    f"spar={spar_x}: electronics screw hole {i} not open at 1.9 mm "
+                    f"(overlap={elec_overlap:.3f} mm3)"
+                )
+            elec_closed = Part.makeCylinder(
+                0.5 * 2.1,
+                6.0,
+                App.Vector(x_e, -6.5, z_e),
+                App.Vector(0.0, 1.0, 0.0),
+            )
+            if mount_in_wing.common(elec_closed).Volume <= VOLUME_TOL_MM3:
+                failures.append(
+                    f"spar={spar_x}: electronics screw hole {i} is oversized "
+                    f"(2.1 mm probe did not hit wall)"
+                )
 
         if clip_solids["plate_shape"] is not None:
             plate_in_wing = orient_shape_for_wing(clip_solids["plate_shape"], iface)

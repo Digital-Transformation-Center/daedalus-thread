@@ -11,7 +11,7 @@ Fill one block per wing. Leave a field blank until that check is done. Electroni
 | :--- | :--- |
 | Profile id | `icarus-baseline` |
 | Cruise / stall / duration targets | 16 m/s, 8.5 m/s, 20 min |
-| CAD predicted wing mass | |
+| CAD predicted wing mass | 0.170 kg (170 g) |
 | Measured printed wing mass | |
 | Fit test (spar, servo, motor, wires, root clip) | |
 | CG on the T1-S fuselage | |
@@ -24,7 +24,7 @@ Fill one block per wing. Leave a field blank until that check is done. Electroni
 | :--- | :--- |
 | Profile id | `icarus-compact` |
 | Cruise / stall / duration targets | 22 m/s, 10 m/s, 15 min |
-| CAD predicted wing mass | |
+| CAD predicted wing mass | 0.155 kg (155 g) |
 | Measured printed wing mass | |
 | Fit test (spar, servo, motor, wires, root clip) | |
 | CG on the T1-S fuselage | |
@@ -37,7 +37,7 @@ Fill one block per wing. Leave a field blank until that check is done. Electroni
 | :--- | :--- |
 | Profile id | `icarus-endurance` |
 | Cruise / stall / duration targets | 13 m/s, 8.0 m/s, 30 min |
-| CAD predicted wing mass | |
+| CAD predicted wing mass | 0.221 kg (221 g) |
 | Measured printed wing mass | |
 | Fit test (spar, servo, motor, wires, root clip) | |
 | CG on the T1-S fuselage | |

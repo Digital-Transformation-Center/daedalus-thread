@@ -134,6 +134,26 @@ def run_headless_cad(
         raise
 
 
+def _write_mock_stl_pair(output_dir, filename):
+    """Writes the same stand-in STL under right/ and left/.
+
+    Args:
+        output_dir: Parent export directory.
+        filename: STL file name shared by both sides.
+
+    Returns:
+        list: Paths of the right and left stand-in files.
+    """
+    written = []
+    for side in ("right", "left"):
+        path = os.path.join(output_dir, side, filename)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("solid mock\nendsolid mock\n")
+        written.append(path)
+    return written
+
+
 def _mock_cad_properties(
     params: Dict[str, Any],
     output_dir: Optional[str] = None,
@@ -167,23 +187,21 @@ def _mock_cad_properties(
                 f.write("/* Mock STEP CAD Solid */\n")
             exported_files.append(step_file)
         if export_stl:
-            main_stl = os.path.join(output_dir, "wing_main.stl")
-            aileron_stl = os.path.join(output_dir, "wing_aileron.stl")
-            assembly_stl = os.path.join(output_dir, "wing_assembly.stl")
-            motor_top = os.path.join(output_dir, "motor_mount_top.stl")
-            motor_bot = os.path.join(output_dir, "motor_mount_bottom.stl")
-            for path in (main_stl, aileron_stl, assembly_stl, motor_top, motor_bot):
-                with open(path, "w", encoding="utf-8") as handle:
-                    handle.write("solid mock\nendsolid mock\n")
-                exported_files.append(path)
+            for name in (
+                "wing_main.stl",
+                "wing_aileron.stl",
+                "wing_assembly.stl",
+                "motor_mount_top.stl",
+                "motor_mount_bottom.stl",
+                "aileron_horn.stl",
+            ):
+                exported_files.extend(_write_mock_stl_pair(output_dir, name))
         if export_sections:
             for name in ("wing_section_01.stl", "wing_aileron_01.stl", "wing_joiner_01.stl"):
-                path = os.path.join(output_dir, name)
-                with open(path, "w", encoding="utf-8") as handle:
-                    handle.write("solid mock\nendsolid mock\n")
-                exported_files.append(path)
+                exported_files.extend(_write_mock_stl_pair(output_dir, name))
         if export_mount:
-            for name in ("mount_bracket.stl", "mount_bracket.step", "mount_interface.json"):
+            exported_files.extend(_write_mock_stl_pair(output_dir, "mount_bracket.stl"))
+            for name in ("mount_bracket.step", "mount_interface.json"):
                 path = os.path.join(output_dir, name)
                 with open(path, "w", encoding="utf-8") as handle:
                     handle.write("{}\n" if name.endswith(".json") else "solid mock\nendsolid mock\n")

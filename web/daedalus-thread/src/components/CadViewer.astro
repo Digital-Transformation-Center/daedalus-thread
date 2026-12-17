@@ -125,7 +125,9 @@ const viewerId = `dt-cad-viewer-${Math.random().toString(36).substring(2, 9)}`;
       scene.add(modelGroup);
 
       // 2. Camera setup
-      const aspect = mount.clientWidth / (mount.clientHeight || 1);
+      const initW = mount.clientWidth || 1;
+      const initH = mount.clientHeight || 1;
+      const aspect = initW / initH;
       const camera = new THREE.PerspectiveCamera(40, aspect, 0.1, 1000);
       const defaultCamDist = 4.2;
       camera.position.set(2.4, 1.8, defaultCamDist);

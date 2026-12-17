@@ -1,8 +1,10 @@
 """Compact physical fit-test plate built from production feature cutters."""
+import math
+
 import FreeCAD as App
 import Part
 
-from components.motor_mount import MotorMount
+from components.motor_mount import MotorMount, make_teardrop_peg_prism
 from components.root_interface import RootInterface
 from components.servo_pocket import ServoPocket
 from components.wire_channels import WireChannelGenerator
@@ -103,7 +105,13 @@ def build_servo_cell(params=None):
         if side == "+x"
         else 0.0
     )
-    half_x = max(specs["ear_span_x"] / 2.0, feed_half_x) + _WALL_MARGIN_MM
+    arm_r = 0.5 * max(pocket.arm_width_mm, specs["spline_dia"]) + tolerance
+    alpha = math.radians(pocket.arm_sweep_angle_deg)
+    arm_exit_dx = (
+        arm_r + 0.5 * specs["body_thickness_z"] * math.sin(alpha)
+    ) / math.cos(alpha)
+    arm_half_x = abs(specs["spline_x_offset"]) + arm_exit_dx
+    half_x = max(specs["ear_span_x"] / 2.0, feed_half_x, arm_half_x) + _WALL_MARGIN_MM
     half_y_in = (
         specs["body_height_y"] / 2.0
         + (0.0 if side == "+x" else specs["wire_boot_len_y"])
@@ -113,7 +121,7 @@ def build_servo_cell(params=None):
         specs["body_height_y"] / 2.0
         + specs["boss_protrusion_y"]
         + specs["spline_protrusion_y"]
-        + 18.0
+        + 4.0
         + _WALL_MARGIN_MM
     )
     thickness = specs["body_thickness_z"] + _FLOOR_MM
@@ -190,12 +198,12 @@ def build_wire_cell(params=None):
     max_lateral = max(t for _, _, t in specs)
     y_span = (n_slots - 1) * _WIRE_SLOT_SPACING_MM + max_lateral + 2.0 * _WALL_MARGIN_MM
     x_span = _WIRE_SLOT_LENGTH_MM + 2.0 * _WALL_MARGIN_MM
-    # Depth must clear the tallest slot (wire_width is depth into the skin).
+    # Depth must clear the tallest slot (wire_width + extra_depth into the skin).
     max_depth = max(w for _, w, _ in specs)
-    thickness = max_depth + _FLOOR_MM
+    wire_gen = WireChannelGenerator()
+    thickness = max_depth + wire_gen.extra_depth + _FLOOR_MM
 
     host = PlateHost(thickness_mm=thickness)
-    wire_gen = WireChannelGenerator()
 
     block = Part.makeBox(
         x_span,
@@ -243,11 +251,15 @@ def build_motor_cell(params=None):
     dy = mount.hole_spacing_y / 2.0
     dz = mount.hole_spacing_z / 2.0
     pilot_r = mount.pilot_dia / 2.0
-    peg_r = (mount.peg_dia + 0.3) / 2.0
+    peg_r = mount.peg_bore_radius()
+    peg_fwd_reach = peg_r * math.sqrt(2.0)
     hole_depth = mount.screw_depth + 0.5
 
     # Peg sits aft of the motor face pattern; place it clear of the 4-hole grid.
-    peg_offset_x = max(mount.peg_offset_from_le - mount.protrusion, dy + peg_r + 4.0)
+    peg_offset_x = max(
+        mount.peg_offset_from_le - mount.protrusion,
+        dy + peg_fwd_reach + 4.0,
+    )
 
     half_x = max(peg_offset_x + peg_r, dy) + _WALL_MARGIN_MM
     half_y = max(dz, peg_r) + _WALL_MARGIN_MM
@@ -273,11 +285,12 @@ def build_motor_cell(params=None):
             block = block.cut(bore)
 
     # Rear clamping peg bore goes all the way through, matching the wing tongue.
-    peg = Part.makeCylinder(
-        peg_r,
+    peg = make_teardrop_peg_prism(
+        peg_offset_x,
+        0.0,
+        -0.5,
         thickness + 1.0,
-        App.Vector(peg_offset_x, 0.0, -0.5),
-        z_dir,
+        peg_r,
     )
     block = block.cut(peg)
     return _sit_on_z0(block)

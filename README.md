@@ -33,7 +33,7 @@ Offline, using the SysML files in `model/` and a real FreeCAD run:
 python -m middleware.run_pipeline --offline --export-stl --export-step
 ```
 
-That writes `output/phase1_run/` with the wing solids, printable sections (`wing_section_01.stl` and so on), the T1-S root mount (`mount_bracket.stl`), and `verification_report.json`.
+That writes `output/phase1_run/` with `verification_report.json`, STEP solids at the run root, and a complete printable kit in both `right/` and `left/`. Each side directory contains the wing solids (`wing_main.stl`, `wing_aileron.stl`, `aileron_horn.stl`, `motor_mount_top.stl`, `motor_mount_bottom.stl`, `wing_assembly.stl`), spanwise sections and joiners (`wing_section_01.stl`, `wing_joiner_01.stl`, and so on), and the handed T1-S root mount (`mount_bracket.stl`). The left kit is the span mirror of the right kit.
 
 Add `--mock-cad` to skip FreeCAD and write stand-in meshes. That path is what CI uses.
 
@@ -76,6 +76,16 @@ python -m pytest
 ```
 
 Tests that need FreeCAD skip themselves when `freecadcmd` is not installed.
+
+## Documentation site
+
+The project website and documentation live in `web/daedalus-thread/` (Astro + Starlight):
+
+```powershell
+cd web/daedalus-thread
+npm ci
+npm run dev
+```
 
 ## License
 

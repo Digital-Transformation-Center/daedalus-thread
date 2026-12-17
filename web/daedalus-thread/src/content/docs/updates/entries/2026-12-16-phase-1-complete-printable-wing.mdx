@@ -1,0 +1,91 @@
+---
+title: "Phase 1 Complete: On-the-Fly 3D-Printable Wings for the HeeWing T1-S"
+description: "Phase 1 closes with an end-to-end open-source pipeline generating 3D-printable wing kits, auto-sliced sections, glue-in control horns, and derived T1-S root clips across three mission profiles."
+date: 2026-12-16
+badge: "Phase 1 Complete"
+badgeVariant: "success"
+tags: ["Phase 1", "HeeWing T1-S", "3D Printable", "FreeCAD", "SysML v2"]
+sidebar:
+  hidden: true
+---
+
+import { Image } from 'astro:assets';
+import SideBySide from '../../../../components/SideBySide.astro';
+import CadViewer from '../../../../components/CadViewer.astro';
+import imgAssembly from './images/2026-12-16-t1s-wing-assembly-3d.png';
+import imgExploded from './images/2026-12-16-printable-sections-exploded.png';
+import imgDetail from './images/2026-12-16-electronics-root-detail.png';
+import imgProfiles from './images/2026-12-16-three-profiles-comparison.png';
+
+Phase 1 (**DT-1 Icarus**) is complete. Daedalus Thread now runs end-to-end from SysML v2 mission parameters to a **fully 3D-printable wing kit** generated on the fly for the **HeeWing T1-S Ranger** -- complete with printable spanwise sections, tapered joiners, hinged aileron, glue-in control horn, removable two-piece motor clamshell, contoured servo pocket, internal wire channels, and a derived Ranger root clip.
+
+---
+
+### From Concept Solid to Printable Hardware
+
+Earlier in Phase 1, we proved the closed-loop MBSE-to-CAD-to-CFD software link on a conceptual 1400 mm wing. To close Phase 1 on real hardware that can be printed and flown immediately, we anchored the entire pipeline to one COTS platform and one shared electronics/powertrain stack:
+
+* **Airframe & Avionics:** Stock HeeWing T1-S Ranger fuselage, motors, ESCs, FX-5g servos, and receiver stay unchanged.
+* **Fixed Flight Battery:** Every Phase 1 wing is sized around the same **Ovonic 4S 1550 mAh 100C LiPo** pack (14.8 V, 22.94 Wh, 184 g) instead of swapping packs per mission.
+* **Single-Command Printable Output:** Running `python -m middleware.run_pipeline --offline --export-stl` reads the SysML v2 model, converges aerodynamics and mass, drives headless FreeCAD, slices the wing into printer-bed segments, derives the T1-S root mount, and writes a machine-readable `verification_report.json`.
+
+<SideBySide>
+  <div>
+    <Image src={imgAssembly} alt="Synthesized 800 mm Baseline Icarus wing assembly with hinged aileron, glue-in control horn, motor mount, and T1-S root clip" />
+    <p><strong>Assembled Baseline Icarus (800 mm):</strong> Lofted NACA 2412 wing with integrated control surface, removable motor saddle, and derived HeeWing T1-S root clip.</p>
+  </div>
+  <div>
+    <Image src={imgDetail} alt="Translucent X-ray leading-edge 3/4 view showing the 150 mm carbon spar, internal ESC and servo wire channels, root exit cavity, 2-piece motor clamshell, and hinge pin bore" />
+    <p><strong>Internal Structure X-Ray:</strong> Leading-edge view revealing the 150 mm carbon spar, routed ESC and servo wire channels converging at the root cavity, 2-piece motor clamshell, and full hinge pin bore.</p>
+  </div>
+</SideBySide>
+
+---
+
+### Automated Printable Kit Generation
+
+A parametric wing is only useful if it comes off a standard FDM build plate ready to assemble. The CAD pipeline automatically handles the manufacturing geometry that normally requires hours of manual rework:
+
+* **Auto-Sliced Print Bed Segments (`<= 200 mm`):** `WingSectionPlanner` splits the half-wing spanwise to fit standard desktop printers, automatically avoiding the motor saddle, servo bay, and hinge tabs while generating matching tapered joiner blocks and sockets.
+* **Standalone Glue-In Control Horn:** `cad/components/control_horn.py` generates a 4-hole control horn (`aileron_horn.stl`) aligned to the servo arm face and cuts a matching flush-inset glue pocket directly into the aileron upper skin.
+* **Two-Piece Clamshell Motor Mount & Sweep Clamping:** The removable top/bottom motor saddle clamps cleanly to the leading edge, and the pipeline automatically clamps excessive sweep angles so the motor saddle never interferes with the 150 mm carbon spar bore.
+* **Derived T1-S Root Clip:** `cad/build_mount.py` derives the Ranger root clip (`mount_bracket.stl`) from the same `RootInterface` datum that drills the wing spar bore and M2 heat-set insert pockets, guaranteeing alignment across planform changes.
+* **Pre-Print Fit-Test Coupons:** `cad/build_fit_test.py` exports compact tolerance coupons for the spar bore, servo pocket, motor saddle, and wire channel so printer clearances can be verified in minutes before committing to a full wing print.
+
+<Image src={imgExploded} alt="Exploded view of the 8 STL parts in the 3D-printable Baseline Icarus half-wing kit" />
+
+---
+
+### Interactive 3D CAD Inspection
+
+Inspect the synthesized 800 mm **Baseline Icarus** printable wing assembly directly in your browser. Drag to orbit, scroll to zoom, and toggle wireframe mode to inspect the servo pocket, hinge bevels, motor clamshell, and control horn:
+
+<CadViewer
+  modelUrl="/models/t1s_wing_assembly.stl"
+  title="Phase 1 Printable T1-S Wing (Baseline Icarus)"
+  badge="PRINTABLE CAD"
+  height="440px"
+  spanMm={800}
+  chordMm={193.9}
+  massKg={0.170}
+/>
+
+---
+
+### Three Mission Profiles on One Airframe
+
+All three Phase 1 profiles in `configs/phase1_wings.json` share the exact same T1-S electronics and Ovonic 4S 1550 mAh battery. Changing mission requirements regenerates the planform, section count, and printable meshes automatically:
+
+<Image src={imgProfiles} alt="Comparison of the three Phase 1 HeeWing T1-S wing planforms, predicted endurance, stall speed margins, and CAD wing mass" />
+
+| Profile | Span | Aspect Ratio | Printable Sections / Side | CAD Wing Mass (cap `<= 280 g`) | Stall Speed (vs. limit) | Cruise Power | Predicted Endurance (vs. target) | Verification |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| **Compact** (`icarus-compact`) | 730 mm | 4.6 | 2 + 1 joiner | 155 g | 8.59 m/s (`<= 10.0`) | 45.6 W | 24.2 min (`>= 15.0`) | **5/5 PASS** |
+| **Baseline** (`icarus-baseline`) | 800 mm | 5.0 | 2 + 1 joiner | 170 g | 8.27 m/s (`<= 8.5`) | 28.9 W | 38.2 min (`>= 20.0`) | **5/5 PASS** |
+| **Endurance** (`icarus-endurance`) | 1000 mm | 6.0 | 3 + 2 joiners | 221 g | 7.52 m/s (`<= 8.0`) | 24.7 W | 44.7 min (`>= 30.0`) | **5/5 PASS** |
+
+---
+
+### What Comes Next
+
+With the Phase 1 open-source digital thread complete and verified across all three wing profiles, physical print and flight results will be recorded in the [Flight Test Log](/daedalus-thread/guides/flight-test-log/). Engineering focus now transitions to **Phase 2 (DT-2 Perdix)**: extending parametric synthesis beyond the wing to full custom fuselage, empennage, and catalog-based battery sizing.

@@ -15,6 +15,10 @@ except ImportError:
 
 # Vertical feed-through drop and connector slack reserved from the servo lead budget.
 SERVO_VERTICAL_WIRE_MARGIN_MM = 15.0
+# Extra depth above wire_width so wires sit cleanly below the bottom skin surface.
+EXTRA_SLOT_DEPTH_MM = 1.5
+# Extra lateral width on the horizontal ESC housing entry for easier support removal.
+ESC_ENTRY_EXTRA_WIDTH_MM = 1.0
 
 
 def polyline_length_xy(points):
@@ -147,8 +151,15 @@ def clamp_servo_y_to_wire_reach(
 class WireChannelGenerator:
     """Generates lofted bottom-surface flat friction-fit slots for edge-on wire retention."""
 
-    def __init__(self, num_stations=16):
+    def __init__(
+        self,
+        num_stations=16,
+        extra_depth=EXTRA_SLOT_DEPTH_MM,
+        esc_entry_extra_width=ESC_ENTRY_EXTRA_WIDTH_MM,
+    ):
         self.num_stations = max(4, int(num_stations))
+        self.extra_depth = float(extra_depth)
+        self.esc_entry_extra_width = float(esc_entry_extra_width)
 
     def _make_slot_wire(
         self,
@@ -178,7 +189,7 @@ class WireChannelGenerator:
             nx, ny = -ty, tx
 
         z_below = (z_bot - 2.0) if z_floor is None else float(z_floor)
-        z_top = (z_bot + float(wire_width)) if z_ceil is None else float(z_ceil)
+        z_top = (z_bot + float(wire_width) + self.extra_depth) if z_ceil is None else float(z_ceil)
 
         def pt(lat, z):
             return App.Vector(x + lat * nx, y + lat * ny, z)
@@ -398,6 +409,13 @@ class WireChannelGenerator:
                 path_len += frac * (p1 - p0).Length
         return path_len
 
+    def _clamped_slot_z_ceil(self, z_bot, z_top, wire_width):
+        """Returns clamped z_ceil if full slot depth would breach the top skin, else None."""
+        target_z_top = z_bot + float(wire_width) + self.extra_depth
+        if target_z_top > z_top - 0.8:
+            return max(z_bot + 0.5, z_top - 0.8)
+        return None
+
     def create_routed_channel(
         self,
         wing_geom,
@@ -412,10 +430,17 @@ class WireChannelGenerator:
         path_pts = []
         for xi, yi, tx, ty in samples:
             y_query = max(0.0, min(wing_geom.half_span, yi))
-            z_bot, _ = wing_geom.get_surface_z(xi, y_query)
+            z_bot, z_top = wing_geom.get_surface_z(xi, y_query)
+            z_ceil = self._clamped_slot_z_ceil(z_bot, z_top, wire_width)
             wires.append(
                 self._make_slot_wire(
-                    xi, yi, z_bot, wire_width, wire_thickness, tangent_xy=(tx, ty)
+                    xi,
+                    yi,
+                    z_bot,
+                    wire_width,
+                    wire_thickness,
+                    tangent_xy=(tx, ty),
+                    z_ceil=z_ceil,
                 )
             )
             path_pts.append(App.Vector(xi, yi, z_bot))
@@ -436,10 +461,17 @@ class WireChannelGenerator:
             xi = x0 + t * (x1 - x0)
             yi = y0 + t * (y1 - y0)
             y_query = max(0.0, min(wing_geom.half_span, yi))
-            z_bot, _ = wing_geom.get_surface_z(xi, y_query)
+            z_bot, z_top = wing_geom.get_surface_z(xi, y_query)
+            z_ceil = self._clamped_slot_z_ceil(z_bot, z_top, wire_width)
             wires.append(
                 self._make_slot_wire(
-                    xi, yi, z_bot, wire_width, wire_thickness, tangent_xy=(tx, ty)
+                    xi,
+                    yi,
+                    z_bot,
+                    wire_width,
+                    wire_thickness,
+                    tangent_xy=(tx, ty),
+                    z_ceil=z_ceil,
                 )
             )
             path_pts.append(App.Vector(xi, yi, z_bot))
@@ -488,12 +520,15 @@ class WireChannelGenerator:
         recess_depth=1.8,
         z_c=None,
         max_overlap_x=None,
+        extra_width=None,
     ):
         """Creates an individual tapered slot from the ESC bay down behind the clamshell shell.
 
         For x <= x_saddle_end, z_floor stays at z_bot + recess_depth so the motor mount
-        bottom shell is never cut. Behind x_saddle_end it emerges onto the bottom surface
-        and terminates strictly before the routed channel's first fillet arc begins.
+        bottom shell is never cut. That horizontal entry is widened by extra_width
+        (defaulting to self.esc_entry_extra_width) so print support is easier to clear,
+        then tapers back to wire_thickness behind x_saddle_end before the routed
+        channel's first fillet arc begins.
         """
         x_start = float(x_esc_start)
         x_end = float(x_saddle_end)
@@ -503,18 +538,23 @@ class WireChannelGenerator:
         x_overlap = max(x_end + 1.5, x_overlap)
         x_taper_end = x_end + 0.72 * (x_overlap - x_end)
 
+        width_add = (
+            self.esc_entry_extra_width if extra_width is None else float(extra_width)
+        )
+        slot_depth = float(wire_width) + self.extra_depth
         zb_start, _ = wing_geom.get_surface_z(x_start, y_pos)
         z_ceil_esc = (
-            max(float(z_c), zb_start + recess_depth + float(wire_width) + 1.0)
+            max(float(z_c), zb_start + recess_depth + slot_depth + 1.0)
             if z_c is not None
-            else zb_start + recess_depth + float(wire_width) + 2.5
+            else zb_start + recess_depth + slot_depth + 2.5
         )
 
         # Stations:
         # - For x <= x_end - 0.2: z_floor sits 0.8 mm below recess ceiling (into empty space,
-        #   avoiding coplanar thin-wall slivers while never touching bottom_bracket).
-        # - z_ceil maintains full wire_width + 0.5 mm clearance above recess_depth up to x_end,
-        #   then tapers smoothly down to zb + wire_width by x_end + 5.0.
+        #   avoiding coplanar thin-wall slivers while never touching bottom_bracket), and
+        #   lateral width stays at wire_thickness + width_add for easier support removal.
+        # - z_ceil maintains full slot_depth + 0.5 mm clearance above recess_depth up to x_end,
+        #   then both ceiling and width taper smoothly back to the nominal bottom slot.
         stations = [
             (x_start, True, 0.0, 0.0),
             (0.5 * (x_start + x_end), True, 0.5, 0.0),
@@ -525,21 +565,23 @@ class WireChannelGenerator:
         ]
         wires = []
         for xi, above_shell, esc_frac, post_frac in stations:
-            zb, _ = wing_geom.get_surface_z(xi, y_pos)
+            zb, zt = wing_geom.get_surface_z(xi, y_pos)
             z_floor = (zb + recess_depth - 0.8) if above_shell else (zb - 2.0)
-            z_ceil_at_saddle = zb + recess_depth + float(wire_width) + 0.5
-            z_ceil_slot = zb + float(wire_width)
+            z_ceil_at_saddle = zb + recess_depth + slot_depth + 0.5
+            z_ceil_slot = zb + slot_depth
             if post_frac == 0.0:
                 z_ceil = z_ceil_esc + esc_frac * (z_ceil_at_saddle - z_ceil_esc)
             else:
                 z_ceil = z_ceil_at_saddle + post_frac * (z_ceil_slot - z_ceil_at_saddle)
+            z_ceil = min(z_ceil, zt - 0.8)
+            station_thickness = float(wire_thickness) + (1.0 - post_frac) * width_add
             wires.append(
                 self._make_slot_wire(
                     xi,
                     y_pos,
                     zb,
                     wire_width,
-                    wire_thickness,
+                    station_thickness,
                     tangent_xy=(1.0, 0.0),
                     z_floor=z_floor,
                     z_ceil=z_ceil,

@@ -12,6 +12,9 @@ CAVITY_TOP_SKIN_MM = 2.5
 CAVITY_BOTTOM_OVERSHOOT_MM = 1.0
 # Slight past-Y=0 start so the cutter exits the root face (mm).
 CAVITY_ROOT_OVERSHOOT_MM = 0.5
+# 45-deg conical cap at the blind end of the vertical spar bore so it prints
+# without internal support while keeping full spar_insertion_depth.
+SPAR_END_CHAMFER_ANGLE_DEG = 45.0
 
 
 class RootMount:
@@ -68,17 +71,29 @@ class RootMount:
         return cyl
 
     def build_spar_cutter(self):
-        """Returns the spar bore cutter starting slightly inboard of the root."""
+        """Returns the spar bore cutter with a 45-deg conical blind end."""
         iface = self.interface
         # Start 1 mm inboard of Y=0 so the bore fully pierces the root face.
         # Use the seated origin so the rod stays in the clip hole after a nudge.
         seat_x, seat_z = iface.seat_origin_wing_xz()
         origin = (seat_x, -1.0, seat_z)
-        return self._make_cylinder(
+        cyl = self._make_cylinder(
             iface.spar_radius,
             iface.spar_insertion_depth + 1.0,
             origin,
         )
+        # Taper the blind end to a point at 45 deg so vertical printing avoids support.
+        chamfer_len = iface.spar_radius / math.tan(
+            math.radians(SPAR_END_CHAMFER_ANGLE_DEG)
+        )
+        end_cone = Part.makeCone(
+            iface.spar_radius,
+            0.0,
+            chamfer_len,
+            App.Vector(seat_x, iface.spar_insertion_depth, seat_z),
+            App.Vector(0.0, 1.0, 0.0),
+        )
+        return cyl.fuse(end_cone).removeSplitter()
 
     def cavity_z_bounds(self, wing_geom):
         """Returns cutter Z bounds that open the bottom and keep top skin.
@@ -227,6 +242,7 @@ class RootMount:
             ],
             "spar_diameter_mm": round(iface.spar_diameter, 3),
             "spar_insertion_depth_mm": round(iface.spar_insertion_depth, 3),
+            "spar_end_chamfer_angle_deg": SPAR_END_CHAMFER_ANGLE_DEG,
             "insert_od_mm": round(iface.insert_od, 3),
             "insert_depth_mm": round(iface.insert_depth, 3),
             "insert_centers_wing_xz_mm": [

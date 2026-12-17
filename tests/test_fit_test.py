@@ -154,13 +154,16 @@ assert removed_vs_bbox(servo_cell) > 50.0
 
 # Each production wire profile must remove material from a short straight blank.
 wg = WireChannelGenerator()
-w_host = PlateHost(5.0)
-blank_w = Part.makeBox(40.0, 30.0, 5.0, App.Vector(-2.0, -15.0, 0.0))
+w_host = PlateHost(7.0)
+blank_w = Part.makeBox(40.0, 30.0, 7.0, App.Vector(-2.0, -15.0, 0.0))
 profiles = ((2.4, 0.8), (3.2, 2.0), (1.7, 1.0))
-for i, (ww, wt) in enumerate(profiles):
+expected_depths = (3.9, 4.7, 3.2)
+for i, ((ww, wt), exp_depth) in enumerate(zip(profiles, expected_depths)):
     yi = -8.0 + i * 8.0
     ch, _ = wg.create_channel(w_host, (0.0, yi), (35.0, yi), ww, wt)
-    assert blank_w.common(ch).Volume > 1.0
+    cut_vol = blank_w.common(ch)
+    assert cut_vol.Volume > 1.0
+    assert abs(cut_vol.BoundBox.ZMax - exp_depth) < 1e-4
 wire_cell = build_wire_cell({})
 assert wire_cell.isValid() and wire_cell.Volume > 0.0
 assert removed_vs_bbox(wire_cell) > 5.0
