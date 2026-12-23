@@ -461,7 +461,7 @@ def build_mount(interface=None, output_dir=None, export_stl=True, export_step=Tr
 
     if export_stl:
         try:
-            from export_printables import write_mirrored_stl_pair
+            from export_printables import STL_MESH_KWARGS, write_mirrored_stl_pair
 
             # The frozen clip faces the left wing. Reflecting it through the
             # fuselage plane produces the right-wing clip. Mirroring that mesh
@@ -472,9 +472,7 @@ def build_mount(interface=None, output_dir=None, export_stl=True, export_step=Tr
                     right_solid,
                     output_dir,
                     "mount_bracket.stl",
-                    LinearDeflection=0.05,
-                    AngularDeflection=0.25,
-                    Relative=False,
+                    **STL_MESH_KWARGS,
                 )
             )
         except Exception as exc:

@@ -7,7 +7,7 @@ interface Props {
 const { gap = '1rem', minWidth = '250px' } = Astro.props;
 ---
 
-<div class="side-by-side-container" style={`display: grid; grid-template-columns: repeat(auto-fit, minmax(${minWidth}, 1fr)); gap: ${gap}; margin: 1.5rem 0; align-items: end;`}>
+<div class="side-by-side-container not-content" style={`display: grid; grid-template-columns: repeat(auto-fit, minmax(${minWidth}, 1fr)); gap: ${gap}; margin: 1.5rem 0; align-items: end;`}>
 	<slot />
 </div>
 
@@ -21,7 +21,8 @@ const { gap = '1rem', minWidth = '250px' } = Astro.props;
 	.side-by-side-container :global(img) {
 		width: 100%;
 		height: auto;
-		border-radius: 0.5rem;
+		border-radius: 10px;
+		border: 1px solid var(--dt-hairline);
 		object-fit: cover;
 	}
 	.side-by-side-container :global(figure) {
@@ -31,6 +32,6 @@ const { gap = '1rem', minWidth = '250px' } = Astro.props;
 		margin-top: 0.5rem;
 		font-size: 0.85rem;
 		text-align: center;
-		opacity: 0.75;
+		color: var(--dt-muted);
 	}
 </style>

@@ -229,12 +229,11 @@ def _polylines_intersect(wp_a, wp_b):
 
 
 def test_non_crossing_route_planner_inboard_and_outboard_servo():
-    """Verifies zero channel crossings for both inboard-servo and tight outboard-servo wings."""
-    # Case 1: Compact swept wing (MBSE_Params.FCStd: span=500, chord=150, sweep=12)
-    # Servo feed hole is inboard of the motor mount and forward of the ESC descent.
+    """Verifies zero channel crossings for side-entry ESC routes with inboard and outboard servos."""
+    # Case 1: Compact swept wing with servo feed hole inboard of motor mount and ahead of ESC.
     plan_inboard = WireChannelGenerator.plan_all_channel_routes(
-        servo_feed_xy=(71.05, 32.55),
-        esc_inboard_xy=(63.10, 87.5),
+        servo_feed_xy=(22.0, 32.55),
+        esc_inboard_xy=(28.0, 73.0),
         root_exit_x=65.0,
     )
     assert plan_inboard["exit_order"] == ("servo", "esc_power", "esc_data")
@@ -249,14 +248,16 @@ def test_non_crossing_route_planner_inboard_and_outboard_servo():
     )
     for key in ("esc_pwr_waypoints", "esc_dat_waypoints"):
         samples = WireChannelGenerator._sample_filleted_path(plan_inboard[key])
-        xs = [s[0] for s in samples]
-        assert all(xs[i + 1] >= xs[i] - 1e-9 for i in range(len(xs) - 1))
+        ys = [s[1] for s in samples]
+        assert all(ys[i] >= ys[i + 1] - 1e-9 for i in range(len(ys) - 1))
 
     # Case 2: Outboard servo close to motor mount with feed hole forward of ESC diagonal.
     plan_outboard = WireChannelGenerator.plan_all_channel_routes(
         servo_feed_xy=(48.25, 101.3),
-        esc_inboard_xy=(49.85, 87.5),
-        root_exit_x=50.0,
+        esc_inboard_xy=(24.8, 73.0),
+        root_exit_x=68.5,
+        root_x_min=51.4,
+        root_x_max=85.6,
     )
     assert plan_outboard["exit_order"] == ("esc_power", "esc_data", "servo")
     assert not _polylines_intersect(
@@ -268,17 +269,14 @@ def test_non_crossing_route_planner_inboard_and_outboard_servo():
     assert not _polylines_intersect(
         plan_outboard["esc_pwr_waypoints"], plan_outboard["esc_dat_waypoints"]
     )
-    # Servo jogs +X first while still outboard of ESC data
-    assert plan_outboard["servo_waypoints"][1][1] == pytest.approx(101.3)
-    assert plan_outboard["servo_waypoints"][1][0] > 48.25
-
-    # Straight ESC lead-out extends past the tapered entry overlap before curving
-    for plan in (plan_inboard, plan_outboard):
-        for key in ("esc_pwr_waypoints", "esc_dat_waypoints"):
-            wp = plan[key]
-            straight_end_x = WireChannelGenerator._first_straight_end_x(wp, fillet_radius=8.0)
-            x_saddle_end = wp[0][0] - 0.5
-            assert straight_end_x > x_saddle_end + 3.5
+    for key in ("esc_pwr_waypoints", "esc_dat_waypoints"):
+        wp = plan_outboard[key]
+        samples = WireChannelGenerator._sample_filleted_path(wp)
+        ys = [s[1] for s in samples]
+        assert all(ys[i] >= ys[i + 1] - 1e-9 for i in range(len(ys) - 1))
+        straight_end_y = WireChannelGenerator._first_straight_end_y(wp, fillet_radius=8.0)
+        y_saddle_in = wp[0][1] + 0.5
+        assert straight_end_y < y_saddle_in - 3.5
 
 
 @pytest.mark.skipif(
@@ -369,7 +367,8 @@ def test_wire_slots_cleanly_cut_from_wing():
         "root_exit_x = wg.get_max_thickness_x(0.0) + 20.0; "
         "wc, _ = WireChannelGenerator().create_all_channels("
         "wg, sxy, esc_xy, root_exit_x, "
-        "esc_taper_start_x=motor_info['esc_taper_start_x_mm'], "
+        "esc_taper_start_y=motor_info['esc_taper_start_y_mm'], "
+        "esc_saddle_inboard_y=motor_info['esc_saddle_inboard_y_mm'], "
         "esc_recess_depth=mm.recess_depth, "
         "esc_z_c=motor_info['z_center_mm']"
         "); "
@@ -387,71 +386,98 @@ def test_wire_slots_cleanly_cut_from_wing():
     find_freecad_cmd() is None,
     reason="freecadcmd is required for real CAD solid verification",
 )
-def test_esc_horizontal_entry_widened_for_support_removal():
-    """Verifies ESC horizontal housing entries are +1.0 mm wider and clear the peg bore."""
+def test_esc_side_entry_clears_fixed_spar_and_peg():
+    """Verifies side-entry ESC routing clears the fixed carbon spar and keeps peg tongue solid."""
     import subprocess
 
     freecad_cmd = find_freecad_cmd()
     check_script = """
 import sys
 sys.path.insert(0, 'cad')
-import FreeCAD as App, Part
+import FreeCAD as App, MeshPart, Part
 from components.airfoil import load_airfoil_points
 from components.wing_body import WingGeometry
-from components.motor_mount import MotorMount
-from components.wire_channels import WireChannelGenerator, ESC_ENTRY_EXTRA_WIDTH_MM
+from components.motor_mount import MotorMount, clamp_sweep_for_spar
+from components.root_interface import RootInterface
+from components.root_mount import RootMount
+from components.wire_channels import WireChannelGenerator
 
-assert ESC_ENTRY_EXTRA_WIDTH_MM == 1.0
-raw = load_airfoil_points('cad/airfoils/NACA_2412.dat')
-wg = WingGeometry(800.0, 180.0, 120.0, 1.8, 1.0, raw)
-raw_wing = wg.build_solid(2)
+pts = load_airfoil_points('cad/airfoils/NACA_2412.dat')
+iface = RootInterface()
+sx, _ = iface.seat_origin_wing_xz()
 mm = MotorMount(87.5, 12.0)
+eff_sw, _, _ = clamp_sweep_for_spar(
+    3.5, seat_x=sx, spar_diameter=iface.spar_diameter,
+    motor_span_y=mm.span_y, saddle_length=mm.saddle_length,
+)
+wg = WingGeometry(800.0, 193.9, 126.1, eff_sw, 2.0, pts)
+raw_wing = wg.build_solid(2)
 wing = raw_wing.cut(mm.build_wing_saddle_cutter(wg))
-_, _, esc_xy, motor_info = mm.build_clamshell_brackets(wg, raw_wing, wing)
+top, bot, esc_xy, motor_info = mm.build_clamshell_brackets(wg, raw_wing, wing)
 
+assert motor_info['esc_entry_side'] == '-y'
+cavity_mouth = iface.cavity_mouth_wing_rect()
+wire_targets = iface.wire_exit_targets_wing()
 wgen = WireChannelGenerator()
 wc, _ = wgen.create_all_channels(
     wg,
     servo_feed_xy=(95.0, 140.0),
     esc_inboard_xy=esc_xy,
-    root_exit_x=80.0,
-    esc_taper_start_x=motor_info['esc_taper_start_x_mm'],
+    root_exit_x=float(wire_targets['root_exit_x']),
+    esc_taper_start_y=motor_info['esc_taper_start_y_mm'],
+    esc_saddle_inboard_y=motor_info['esc_saddle_inboard_y_mm'],
     esc_recess_depth=mm.recess_depth,
     esc_z_c=motor_info['z_center_mm'],
+    y_root_out=float(wire_targets['y_root_out']),
+    root_x_min=cavity_mouth['xmin'],
+    root_x_max=cavity_mouth['xmax'],
 )
-wing_cut = wing.cut(wc)
-assert wing_cut.isValid()
+wing_w = wing.cut(wc)
+rm = RootMount(interface=iface)
+spar = rm.build_spar_cutter()
+wing_final, _ = rm.apply(wing_w, wg)
+
+assert top.isValid() and len(top.Solids) == 1
+assert bot.isValid() and len(bot.Solids) == 1
+assert wing_final.isValid() and len(wing_final.Solids) == 1
+assert bot.common(wing_final).Volume < 1e-3
+from export_printables import STL_MESH_KWARGS
+assert MeshPart.meshFromShape(Shape=bot, **STL_MESH_KWARGS).isSolid()
 assert len(wc.Solids) == 3
 
-x_mid = 0.5 * (motor_info['esc_taper_start_x_mm'] + motor_info['esc_saddle_end_x_mm'])
-y_pwr = motor_info['esc_power_y_mm']
-y_dat = motor_info['esc_data_y_mm']
-zb_p, _ = wg.get_surface_z(x_mid, y_pwr)
-z_probe = zb_p + mm.recess_depth + 1.5
+# Zero overlap between all three wire channels and the fixed carbon spar bore.
+for s in wc.Solids:
+    assert s.common(spar).Volume < 1e-3
+dists = sorted(round(s.distToShape(spar)[0], 2) for s in wc.Solids)
+assert dists[0] >= 0.70, f'Expected esc_power clearance >= 0.70 mm, got {dists}'
+assert dists[1] >= 1.80, f'Expected esc_data clearance >= 1.80 mm, got {dists}'
 
-# ESC power entry: 2.0 + 1.0 = 3.0 mm wide (2.9 mm clears, 3.15 mm hits walls)
-pwr_in = Part.makeBox(2.0, 2.9, 1.0, App.Vector(x_mid - 1.0, y_pwr - 1.45, z_probe))
-pwr_out = Part.makeBox(2.0, 3.15, 1.0, App.Vector(x_mid - 1.0, y_pwr - 1.575, z_probe))
-assert wing_cut.common(pwr_in).Volume < 1e-3
-assert wing_cut.common(pwr_out).Volume > 1e-2
+# No thin vertical bay-wall post remains behind the side wire cutout.
+xf, y_c, z_c, _ = mm.get_mount_frame(wg)
+x_esc_end = mm._esc_end_x(xf)
+y_bay_in = y_c - mm._bay_half_width()
+y_esc_in = y_c - mm.esc_cavity_width / 2.0
+zb_aft, _ = wg.get_surface_z(x_esc_end - 0.5, y_bay_in)
+aft_post_probe = Part.makeBox(
+    1.3,
+    (y_esc_in - 0.1) - (y_bay_in + 0.1),
+    (z_c - 0.2) - (zb_aft + mm.recess_depth + 0.5),
+    App.Vector(x_esc_end - 1.4, y_bay_in + 0.1, zb_aft + mm.recess_depth + 0.5),
+)
+assert bot.common(aft_post_probe).Volume < 1e-3
 
-# ESC data entry: 1.0 + 1.0 = 2.0 mm wide (1.9 mm clears, 2.15 mm hits walls)
-dat_in = Part.makeBox(2.0, 1.9, 1.0, App.Vector(x_mid - 1.0, y_dat - 0.95, z_probe))
-dat_out = Part.makeBox(2.0, 2.15, 1.0, App.Vector(x_mid - 1.0, y_dat - 1.075, z_probe))
-assert wing_cut.common(dat_in).Volume < 1e-3
-assert wing_cut.common(dat_out).Volume > 1e-2
-
-# Solid wing wall remains between the peg bore (y_c +- 2.9) and both widened entries.
+# Wing tongue on both sides of the rear clamping peg stays solid (no aft wire slots).
 x_peg = motor_info['peg_x_mm']
-y_c = motor_info['y_center_mm']
-wall_pwr = Part.makeBox(2.0, 0.3, 1.0, App.Vector(x_peg - 1.0, y_c - 3.35, z_probe))
-wall_dat = Part.makeBox(2.0, 0.5, 1.0, App.Vector(x_peg - 1.0, y_c + 3.2, z_probe))
-assert wing_cut.common(wall_pwr).Volume > 0.4
-assert wing_cut.common(wall_dat).Volume > 0.8
-print('ESC_ENTRY_WIDENED_OK')
+zb_p, _ = wg.get_surface_z(x_peg, y_c)
+z_probe = zb_p + mm.recess_depth + 0.5
+for sy in (-5.0, 5.0):
+    wall = Part.makeBox(2.0, 1.5, 1.0, App.Vector(x_peg - 1.0, y_c + sy - 0.75, z_probe))
+    assert wing_final.common(wall).Volume > 2.5
+
+print('ESC_SIDE_ENTRY_OK')
 """
     proc = subprocess.run([freecad_cmd, "-c", check_script], capture_output=True, text=True, check=True)
-    assert "ESC_ENTRY_WIDENED_OK" in proc.stdout
+    assert "ESC_SIDE_ENTRY_OK" in proc.stdout
 
 
 @pytest.mark.skipif(
@@ -485,10 +511,11 @@ def test_short_chord_wire_slots_cleanly_cut_from_wing():
         "wing = wing.fuse(tabs) if tabs is not None else wing; "
         "nominal_root_x = wg.get_max_thickness_x(0.0) + 20.0; "
         "resolved_root_x = WireChannelGenerator.resolve_root_exit_x(nominal_root_x, esc_xy[0]); "
-        "assert resolved_root_x > nominal_root_x; "
+        "assert resolved_root_x >= nominal_root_x; "
         "wc, _ = WireChannelGenerator().create_all_channels("
         "wg, sxy, esc_xy, nominal_root_x, "
-        "esc_taper_start_x=motor_info['esc_taper_start_x_mm'], "
+        "esc_taper_start_y=motor_info['esc_taper_start_y_mm'], "
+        "esc_saddle_inboard_y=motor_info['esc_saddle_inboard_y_mm'], "
         "esc_recess_depth=mm.recess_depth, "
         "esc_z_c=motor_info['z_center_mm']"
         "); "
@@ -534,7 +561,8 @@ def test_inboard_servo_wire_slots_non_crossing():
         "nominal_root_x = wg.get_max_thickness_x(0.0) + 20.0; "
         "wc, _ = WireChannelGenerator().create_all_channels("
         "wg, sxy, esc_xy, nominal_root_x, "
-        "esc_taper_start_x=motor_info['esc_taper_start_x_mm'], "
+        "esc_taper_start_y=motor_info['esc_taper_start_y_mm'], "
+        "esc_saddle_inboard_y=motor_info['esc_saddle_inboard_y_mm'], "
         "esc_recess_depth=mm.recess_depth, "
         "esc_z_c=motor_info['z_center_mm']"
         "); "
@@ -877,7 +905,7 @@ for span, rc, tc, sw, dih in configs:
     expected_tip_xmin = x_peg - (peg_r * math.sqrt(2.0) - rt * (math.sqrt(2.0) - 1.0))
     assert abs(tip_arc_faces[0].BoundBox.XMin - expected_tip_xmin) < 1e-3
 
-    # Wing bore remains sharp (no tip fillet cylinder, 45-deg faces meet at bore_r * sqrt(2)).
+    # Wing bore has -X teardrop faces, +Y 45-deg roof apex, and 180-deg +X/-Y arc.
     bore_tip_arcs = [
         f for f in rec.Faces
         if hasattr(f.Surface, 'Radius')
@@ -896,12 +924,13 @@ for span, rc, tc, sw, dih in configs:
                 and n.x > 0.5
                 and abs(abs(n.x) - s2) < 1e-3
                 and abs(abs(n.y) - s2) < 1e-3
-                and abs(bb.Center.x - (x_peg - 1.06 * bore_r)) < 0.6
-                and abs(bb.Center.y - yc) < bore_r
+                and abs(bb.Center.x - x_peg) < 1.5 * bore_r
+                and abs(bb.Center.y - yc) < 1.5 * bore_r
             ):
                 bore_45_faces.append(f)
     assert len(bore_45_faces) == 2
     assert abs(min(f.BoundBox.XMin for f in bore_45_faces) - (x_peg - bore_r * math.sqrt(2.0))) < 1e-3
+    assert abs(max(f.BoundBox.YMax for f in bore_45_faces) - (yc + bore_r * math.sqrt(2.0))) < 1e-3
 
     # Verify uniform 0.2 mm radial/normal clearance between peg and wing bore.
     probe_in = make_teardrop_peg_prism(x_peg, yc, zc - 1.0, 2.0, peg_r + 0.19)
@@ -909,20 +938,28 @@ for span, rc, tc, sw, dih in configs:
     assert rec.common(probe_in).Volume < 1e-3
     assert rec.common(probe_out).Volume > 0.1
 
-    # Directional probes: +X circle top, +-Y circle sides, and normals to both 45-deg faces.
+    # Directional probes: +X circle top, -Y circle side, +Y 45-deg roof apex, and -X diagonals.
     top_in = Part.makeBox(0.1, 0.4, 2.0, App.Vector(x_peg + peg_r + 0.09, yc - 0.2, zc - 1.0))
     top_out = Part.makeBox(0.1, 0.4, 2.0, App.Vector(x_peg + peg_r + 0.21, yc - 0.2, zc - 1.0))
     assert rec.common(top_in).Volume < 1e-3
     assert rec.common(top_out).Volume > 1e-3
 
-    for sy in (-1.0, 1.0):
-        y_in = yc + sy * (peg_r + 0.09) - 0.05
-        y_out = yc + sy * (peg_r + 0.21) - 0.05
-        side_in = Part.makeBox(0.4, 0.1, 2.0, App.Vector(x_peg - 0.2, y_in, zc - 1.0))
-        side_out = Part.makeBox(0.4, 0.1, 2.0, App.Vector(x_peg - 0.2, y_out, zc - 1.0))
-        assert rec.common(side_in).Volume < 1e-3
-        assert rec.common(side_out).Volume > 1e-3
+    # -Y circular arc clearance
+    y_in = yc - (peg_r + 0.09) - 0.05
+    y_out = yc - (peg_r + 0.21) - 0.05
+    side_in = Part.makeBox(0.4, 0.1, 2.0, App.Vector(x_peg - 0.2, y_in, zc - 1.0))
+    side_out = Part.makeBox(0.4, 0.1, 2.0, App.Vector(x_peg - 0.2, y_out, zc - 1.0))
+    assert rec.common(side_in).Volume < 1e-3
+    assert rec.common(side_out).Volume > 1e-3
 
+    # +Y 45-deg roof apex at yc + bore_r * sqrt(2)
+    apex_y = yc + bore_r * math.sqrt(2.0)
+    roof_in = Part.makeBox(0.2, 0.1, 2.0, App.Vector(x_peg - 0.1, apex_y - 0.2, zc - 1.0))
+    roof_out = Part.makeBox(0.2, 0.1, 2.0, App.Vector(x_peg - 0.1, apex_y + 0.1, zc - 1.0))
+    assert rec.common(roof_in).Volume < 1e-3
+    assert rec.common(roof_out).Volume > 1e-3
+
+    for sy in (-1.0, 1.0):
         # Midpoint of 45-deg segment from (-r*sqrt(2), 0) to (-r*s2, sy*r*s2), shifted along outward normal (-s2, sy*s2).
         nx, ny = -s2, sy * s2
         mx = x_peg - 0.75 * math.sqrt(2.0) * peg_r
@@ -935,8 +972,9 @@ for span, rc, tc, sw, dih in configs:
     aft = Part.makeBox(20.0, 40.0, 60.0, App.Vector(le.x + 36.0, yc - 20.0, zc - 30.0))
     assert top.common(aft).cut(raw).Volume < 1e-2
 
-    m_top = MeshPart.meshFromShape(Shape=top, MaxLength=2.0)
-    m_bot = MeshPart.meshFromShape(Shape=bot, MaxLength=2.0)
+    from export_printables import STL_MESH_KWARGS
+    m_top = MeshPart.meshFromShape(Shape=top, **STL_MESH_KWARGS)
+    m_bot = MeshPart.meshFromShape(Shape=bot, **STL_MESH_KWARGS)
     assert m_top.isSolid() and m_bot.isSolid()
 
 print('TEARDROP_PEG_OK')
@@ -998,3 +1036,33 @@ print('SPAR_CHAMFER_OK')
 """
     proc = subprocess.run([freecad_cmd, "-c", check_script], capture_output=True, text=True, check=True)
     assert "SPAR_CHAMFER_OK" in proc.stdout
+
+
+@pytest.mark.skipif(
+    find_freecad_cmd() is None,
+    reason="freecadcmd is required for real CAD solid verification",
+)
+def test_root_cavity_and_section1_passthrough(tmp_path):
+    """Verifies rectangular root cavity, internal servo passthrough, and Section-1-only slots."""
+    out_dir = str(tmp_path / "power_pod_wing")
+    res = run_headless_cad(
+        params={
+            "span": 800.0,
+            "root_chord": 193.9,
+            "tip_chord": 126.1,
+            "sweep_deg": 3.5,
+            "dihedral_deg": 2.0,
+            "sweep_kink_y_mm": 115.0,
+            "outboard_sweep_deg": 15.0,
+        },
+        output_dir=out_dir,
+        export_stl=True,
+        export_sections=True,
+        mock=False,
+    )
+    assert res["status"] == "success"
+    assert res["root_mount"]["cavity_depth_mm"] == pytest.approx(10.0)
+    assert "cavity_roof_chamfer_angle_deg" not in res["root_mount"]
+    assert res["root_mount"]["servo_passthrough_y_end_mm"] == pytest.approx(101.5)
+    assert res["electronics"]["wire_channels_mm"]["servo_channel_mode"] == "internal"
+    assert res["printable_sections"]["stations"] == pytest.approx([0.0, 101.5, 250.75, 400.0])

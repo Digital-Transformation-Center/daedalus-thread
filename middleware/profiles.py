@@ -101,6 +101,8 @@ def run_configured_profiles(
             target_span=float(wing["target_span_mm"]),
             duration=float(wing["duration_min"]),
             aspect_ratio=float(wing["aspect_ratio"]),
+            sweep_kink_y_mm=wing.get("sweep_kink_y_mm"),
+            outboard_sweep_deg=wing.get("outboard_sweep_deg"),
         )
         if code != 0:
             exit_code = code

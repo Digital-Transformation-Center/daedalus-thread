@@ -11,3 +11,6 @@ cad/mount_bracket.stl
 cad/mount_datums.step
 cad/mount_interface.json
 cad/t1s-wing-mount.FCStd
+.env
+.env.*
+!.env.example

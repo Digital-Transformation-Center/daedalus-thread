@@ -45,9 +45,9 @@ const renderedEntries = await Promise.all(
 		renderedEntries.length === 0 ? (
 			<p>No updates published yet.</p>
 		) : (
-			renderedEntries.map(({ entry, Content, formattedDate }) => (
-				<details class="dt-update-card">
-					<summary class="dt-update-summary">
+			renderedEntries.map(({ entry, Content, formattedDate }, idx) => (
+				<details class="dt-update-card" open={idx === 0}>
+					<summary class="dt-update-summary not-content">
 						<div class="dt-update-meta-row">
 							<div class="dt-update-meta-left">
 								{entry.data.badge && (
@@ -101,20 +101,17 @@ const renderedEntries = await Promise.all(
 	}
 
 	.dt-update-card {
-		border: 1px solid var(--sl-color-hairline);
-		border-radius: 0.65rem;
-		background: var(--sl-color-bg-nav);
+		margin-top: 0 !important;
+		border: 1px solid var(--dt-hairline);
+		border-radius: 12px;
+		background: var(--dt-surface);
 		overflow: hidden;
-		transition: border-color 0.15s ease, box-shadow 0.15s ease;
+		transition: border-color 0.15s ease;
 	}
 
-	.dt-update-card:hover {
-		border-color: var(--sl-color-accent);
-	}
-
+	.dt-update-card:hover,
 	.dt-update-card[open] {
-		border-color: var(--sl-color-accent);
-		box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+		border-color: var(--dt-muted);
 	}
 
 	.dt-update-summary {
@@ -205,18 +202,17 @@ const renderedEntries = await Promise.all(
 
 	.dt-update-tag {
 		font-size: 0.72rem;
-		font-family: ui-monospace, 'SF Mono', 'Menlo', 'Consolas', monospace;
-		padding: 0.15rem 0.5rem;
+		padding: 0.18rem 0.55rem;
 		border-radius: 999px;
-		background: var(--sl-color-bg);
-		border: 1px solid var(--sl-color-hairline);
-		color: var(--sl-color-gray-2);
+		background: var(--dt-bg);
+		border: 1px solid var(--dt-hairline);
+		color: var(--dt-muted);
 	}
 
 	.dt-update-body {
 		padding: 1.25rem 1.35rem 1.5rem 1.35rem;
-		border-top: 1px solid var(--sl-color-hairline);
-		background: var(--sl-color-bg);
+		border-top: 1px solid var(--dt-hairline);
+		background: var(--dt-bg);
 	}
 
 	.dt-update-body > :first-child {

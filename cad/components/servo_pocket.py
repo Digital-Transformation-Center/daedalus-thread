@@ -26,6 +26,13 @@ _MIN_BOTTOM_SKIN_MM = 0.8
 DEFAULT_ARM_WIDTH_MM = 6.0
 DEFAULT_ARM_SWEEP_ANGLE_DEG = 60.0
 ARM_SLOT_OUTBOARD_MARGIN_MM = 2.0
+# Standalone glue-in servo tray dimensions (mm).
+TRAY_WALL_MM = 1.6
+TRAY_FLOOR_MM = 1.2
+TRAY_FLANGE_WIDTH_MM = 1.5
+TRAY_FLANGE_THICKNESS_MM = 0.8
+TRAY_CLEARANCE_MM = 0.15
+TRAY_ROOF_ANGLE_DEG = 45.0
 
 
 def _solve_linear_3x3(mat, rhs):
@@ -434,3 +441,200 @@ class ServoPocket:
             "ear_bottom_clearance_mm": round(self.ear_bottom_clearance_mm, 3),
         }
         return cutter, None, (feed_x, feed_y), info
+
+    def create_tray_and_cutout(self, center_x, center_y, wing_geom):
+        """Builds a 45-deg roofed wing cutout and a standalone hard-PLA servo tray.
+
+        Args:
+            center_x: Chordwise center X (mm).
+            center_y: Spanwise center Y (mm).
+            wing_geom: WingGeometry instance.
+
+        Returns:
+            tuple: (wing_cutout, tray_wing, tray_printable, feed_xy, info_dict).
+        """
+        dz = self.specs["body_thickness_z"]
+        frame = self._compute_skin_frame(center_x, center_y, wing_geom)
+        local_floor_z = frame["local_floor_z"]
+        local_top_z = frame["local_top_z"]
+        mat = frame["matrix"]
+
+        half_x_inner = (
+            max(
+                0.5 * self.specs["ear_span_x"],
+                0.5 * self.specs["body_length_x"] + self.specs["wire_boot_len_y"],
+            )
+            + self.tolerance
+        )
+        y_in_inner = -0.5 * self.specs["body_height_y"] - self.tolerance
+        _, _, _, arm_y_min = self.model.get_gear_housing_bounds(
+            0.0, 0.0, tolerance=self.tolerance
+        )
+        spline_lx, spline_ly = self.model.get_spline_center_xy(0.0, 0.0)
+        local_arm_y_max = spline_ly + ARM_SLOT_OUTBOARD_MARGIN_MM
+        y_out_inner = arm_y_min
+
+        tx_min = -half_x_inner - TRAY_WALL_MM
+        tx_max = half_x_inner + TRAY_WALL_MM
+        ty_min = y_in_inner - TRAY_WALL_MM
+        ty_max = y_out_inner + TRAY_WALL_MM
+        tz_bot = local_floor_z - TRAY_FLOOR_MM
+        tz_top = local_floor_z + dz
+
+        # 1. Standalone hard-PLA/PETG tray solid in local frame with matching 45-deg nose.
+        tray_dz = tz_top - tz_bot
+        tray_roof_len = max(
+            tray_dz / math.tan(math.radians(TRAY_ROOF_ANGLE_DEG)),
+            local_arm_y_max - ty_max + 2.0,
+        )
+        tray_box = Part.makeBox(
+            tx_max - tx_min,
+            ty_max - ty_min,
+            tray_dz,
+            App.Vector(tx_min, ty_min, tz_bot),
+        )
+        tp0 = App.Vector(tx_min, ty_max, tz_bot)
+        tp1 = App.Vector(tx_min, ty_max, tz_top)
+        tp2 = App.Vector(tx_min, ty_max + tray_roof_len, tz_top)
+        tray_nose_wedge = Part.Face(
+            Part.Wire(Part.makePolygon([tp0, tp1, tp2, tp0]))
+        ).extrude(App.Vector(tx_max - tx_min, 0.0, 0.0))
+        flange_box = Part.makeBox(
+            (tx_max - tx_min) + 2.0 * TRAY_FLANGE_WIDTH_MM,
+            (ty_max - ty_min) + TRAY_FLANGE_WIDTH_MM + tray_roof_len,
+            TRAY_FLANGE_THICKNESS_MM,
+            App.Vector(
+                tx_min - TRAY_FLANGE_WIDTH_MM,
+                ty_min - TRAY_FLANGE_WIDTH_MM,
+                tz_top - TRAY_FLANGE_THICKNESS_MM,
+            ),
+        )
+        tray_solid = tray_box.fuse(tray_nose_wedge).fuse(flange_box)
+
+        press_cut = self.model.build_press_cutter_solid(
+            0.0,
+            0.0,
+            local_floor_z,
+            tz_top + 2.0,
+            tolerance=self.tolerance,
+            spline_y_end=None,
+            include_spline=False,
+            ear_bottom_clearance_mm=0.0,
+        )
+        arm_cutout = self._build_angled_arm_cutout(
+            spline_lx,
+            local_floor_z + 0.5 * dz,
+            arm_y_min,
+            local_arm_y_max,
+            tz_top + 2.0,
+        )
+        boot_lx, boot_ly = self.model.get_wire_boot_xy(0.0, 0.0)
+        feed_w = self.connector_width_mm + 2.0 * CONNECTOR_CLEARANCE_PER_SIDE_MM
+        feed_t = self.connector_height_mm + 2.0 * CONNECTOR_CLEARANCE_PER_SIDE_MM
+        tray_wire_slot = Part.makeBox(
+            feed_w,
+            feed_t,
+            TRAY_FLOOR_MM + 4.0,
+            App.Vector(boot_lx - 0.5 * feed_w, boot_ly - 0.5 * feed_t, tz_bot - 1.0),
+        )
+        tray_local = (
+            tray_solid.cut(press_cut.fuse(arm_cutout).fuse(tray_wire_slot)).removeSplitter()
+        )
+        tray_wing = tray_local.copy()
+        tray_wing.transformShape(mat)
+        bb_t = tray_local.BoundBox
+        tray_printable = tray_local.translate(
+            App.Vector(-bb_t.XMin, -bb_t.YMin, -bb_t.ZMin)
+        )
+
+        # 2. Zero-support 45-deg roofed wing cutout matching the tray nose taper.
+        clr = TRAY_CLEARANCE_MM
+        cx_min = tx_min - clr
+        cx_max = tx_max + clr
+        cy_min = ty_min - clr
+        cy_max = ty_max + clr
+        cz_bot = tz_bot - clr
+        cut_dz = tz_top - cz_bot
+        roof_len = max(
+            cut_dz / math.tan(math.radians(TRAY_ROOF_ANGLE_DEG)),
+            tray_roof_len + clr,
+        )
+        wing_box = Part.makeBox(
+            cx_max - cx_min,
+            cy_max - cy_min,
+            local_top_z - cz_bot,
+            App.Vector(cx_min, cy_min, cz_bot),
+        )
+        flange_cut = Part.makeBox(
+            (tx_max - tx_min) + 2.0 * (TRAY_FLANGE_WIDTH_MM + clr),
+            (ty_max - ty_min) + TRAY_FLANGE_WIDTH_MM + roof_len + clr,
+            local_top_z - (tz_top - TRAY_FLANGE_THICKNESS_MM - clr),
+            App.Vector(
+                tx_min - TRAY_FLANGE_WIDTH_MM - clr,
+                ty_min - TRAY_FLANGE_WIDTH_MM - clr,
+                tz_top - TRAY_FLANGE_THICKNESS_MM - clr,
+            ),
+        )
+        p0 = App.Vector(cx_min, cy_max, cz_bot)
+        p1 = App.Vector(cx_min, cy_max, tz_top)
+        p2 = App.Vector(cx_min, cy_max + roof_len, tz_top)
+        roof_wedge = Part.Face(
+            Part.Wire(Part.makePolygon([p0, p1, p2, p0]))
+        ).extrude(App.Vector(cx_max - cx_min, 0.0, 0.0))
+        roof_exit = Part.makeBox(
+            cx_max - cx_min,
+            roof_len,
+            local_top_z - tz_top,
+            App.Vector(cx_min, cy_max, tz_top),
+        )
+
+        # Internal wire drop bore into hollow wing core (keeps lower skin intact).
+        drop_depth = 3.0
+        drop_box = Part.makeBox(
+            feed_w,
+            feed_t,
+            drop_depth + 1.0,
+            App.Vector(
+                boot_lx - 0.5 * feed_w,
+                boot_ly - 0.5 * feed_t,
+                cz_bot - drop_depth,
+            ),
+        )
+        wing_cutout = (
+            wing_box.fuse(flange_cut)
+            .fuse(roof_wedge)
+            .fuse(roof_exit)
+            .fuse(drop_box)
+            .removeSplitter()
+        )
+        wing_cutout.transformShape(mat)
+
+        boot_global = frame["to_global"](boot_lx, boot_ly, local_floor_z + 0.5 * dz)
+        feed_x, feed_y = boot_global.x, boot_global.y
+        floor_global = frame["to_global"](0.0, 0.0, local_floor_z)
+        arm_outer_g = frame["to_global"](
+            spline_lx, local_arm_y_max, local_floor_z + 0.5 * dz
+        )
+        info = {
+            "servo_type": self.model.servo_type,
+            "tray_mode": "glue_in_matched_45deg_taper",
+            "tray_taper_length_mm": round(tray_roof_len, 2),
+            "x_center_mm": round(center_x, 2),
+            "y_center_mm": round(center_y, 2),
+            "floor_z_mm": round(floor_global.z, 2),
+            "arm_outer_y_mm": round(arm_outer_g.y, 3),
+            "skin_pitch_deg": round(frame["skin_pitch_deg"], 2) + 0.0,
+            "skin_roll_deg": round(frame["skin_roll_deg"], 2) + 0.0,
+            "tolerance_mm": round(self.tolerance, 3),
+            "feed_x_mm": round(feed_x, 2),
+            "feed_y_mm": round(feed_y, 2),
+            "connector_width_mm": round(self.connector_width_mm, 3),
+            "connector_height_mm": round(self.connector_height_mm, 3),
+            "feed_width_mm": round(feed_w, 3),
+            "feed_height_mm": round(feed_t, 3),
+            "depth_mm": round(dz, 2),
+            "arm_width_mm": round(self.arm_width_mm, 3),
+            "arm_sweep_angle_deg": round(self.arm_sweep_angle_deg, 2),
+            "ear_bottom_clearance_mm": round(self.ear_bottom_clearance_mm, 3),
+        }
+        return wing_cutout, tray_wing, tray_printable, (feed_x, feed_y), info

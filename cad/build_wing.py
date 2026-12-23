@@ -32,6 +32,7 @@ import components.wire_channels as c_wire_channels
 import components.root_interface as c_root_interface
 import components.root_mount as c_root_mount
 import components.control_horn as c_control_horn
+import components.wing_structure as c_wing_structure
 
 # Ensure modules are reloaded when macro is executed in an open FreeCAD session
 importlib.reload(c_airfoil)
@@ -44,6 +45,7 @@ importlib.reload(c_wire_channels)
 importlib.reload(c_root_interface)
 importlib.reload(c_root_mount)
 importlib.reload(c_control_horn)
+importlib.reload(c_wing_structure)
 
 load_airfoil_points = c_airfoil.load_airfoil_points
 WingGeometry = c_wing_body.WingGeometry
@@ -59,6 +61,7 @@ clamp_servo_y_to_wire_reach = c_wire_channels.clamp_servo_y_to_wire_reach
 RootInterface = c_root_interface.RootInterface
 RootMount = c_root_mount.RootMount
 AileronControlHorn = c_control_horn.AileronControlHorn
+DEFAULT_BLUNT_TE_MM = c_wing_structure.DEFAULT_BLUNT_TE_MM
 
 
 def resolve_path(path_str):
@@ -283,6 +286,7 @@ def generate_wing(
 
     raw_points = load_airfoil_points(airfoil_path)
 
+    explicit_aileron_start = "aileron_start" in params
     aileron_start = float(params.get("aileron_start", 0.20))
     # Prefer length_mm; fall back to legacy end-ratio for older callers.
     if "aileron_length_mm" in params:
@@ -345,10 +349,49 @@ def generate_wing(
         sys.stderr.write(warn_msg + "\n")
         App.Console.PrintWarning(warn_msg + "\n")
 
+    sweep_kink_y_raw = params.get("sweep_kink_y_mm")
+    outboard_sweep_raw = params.get("outboard_sweep_deg")
+    sweep_kink_y_mm = (
+        None if sweep_kink_y_raw is None else float(sweep_kink_y_raw)
+    )
+    outboard_sweep_deg = (
+        None if outboard_sweep_raw is None else float(outboard_sweep_raw)
+    )
+    use_cranked_sweep = (
+        sweep_kink_y_mm is not None
+        and outboard_sweep_deg is not None
+        and 0.0 < sweep_kink_y_mm < (0.5 * span)
+    )
+    if use_cranked_sweep:
+        min_kink_y = motor_span_y + motor_mount_gen.saddle_half_width + 2.0
+        if sweep_kink_y_mm < min_kink_y:
+            raise ValueError(
+                f"sweep_kink_y_mm ({sweep_kink_y_mm:.1f} mm) must be at least "
+                f"{min_kink_y:.1f} mm to stay outboard of the motor saddle."
+            )
+
+    aero_structure = bool(params.get("aero_structure", True))
+    min_te_thickness_mm = float(
+        params.get("min_te_thickness_mm", DEFAULT_BLUNT_TE_MM if aero_structure else 0.0)
+    )
+
     wing_geom = WingGeometry(
-        span, root_chord, tip_chord, eff_sweep_deg, dihedral_deg, raw_points
+        span,
+        root_chord,
+        tip_chord,
+        eff_sweep_deg,
+        dihedral_deg,
+        raw_points,
+        sweep_kink_y_mm=sweep_kink_y_mm if use_cranked_sweep else None,
+        outboard_sweep_deg=outboard_sweep_deg if use_cranked_sweep else None,
+        min_te_thickness_mm=min_te_thickness_mm,
     )
     raw_wing_solid = wing_geom.build_solid(num_stations=2)
+
+    if use_cranked_sweep and not explicit_aileron_start:
+        aileron_start = max(
+            aileron_start, (sweep_kink_y_mm + 5.0) / wing_geom.half_span
+        )
 
     aileron_span = resolve_aileron_span(
         start_ratio=aileron_start,
@@ -358,6 +401,29 @@ def generate_wing(
     aileron_start = aileron_span["start_ratio"]
     aileron_end = aileron_span["end_ratio"]
 
+    from components.wing_sections import WingSectionPlanner
+
+    pre_servo_y = (
+        aileron_start + servo_span_offset_ratio * (aileron_end - aileron_start)
+    ) * wing_geom.half_span
+    pre_planner = WingSectionPlanner(
+        max_segment_mm=float(params.get("max_segment_mm", 200.0)),
+        saddle_half_width=motor_mount_gen.saddle_half_width,
+        power_pod_split=bool(params.get("power_pod_split", True)),
+    )
+    pre_plan = pre_planner.plan(
+        half_span_mm=wing_geom.half_span,
+        motor_y=motor_span_y,
+        servo_y=pre_servo_y,
+        servo_specs=c_servo_model.SERVO_SPECS.get(
+            servo_type, c_servo_model.SERVO_SPECS["HeeWing_FX5G"]
+        ),
+        aileron_y_start=aileron_span["y_start"],
+        aileron_y_end=aileron_span["y_end"],
+        tab_count=tab_count,
+    )
+    needs_aileron_roof = bool(pre_plan["needs_aileron_outboard_roof"])
+
     aileron_gen = AileronGenerator(
         wing_geom,
         start_ratio=aileron_start,
@@ -366,7 +432,8 @@ def generate_wing(
         hinge_gap=hinge_gap,
         bevel_angle=bevel_angle,
         pin_dia=pin_dia,
-        tab_count=tab_count
+        tab_count=tab_count,
+        add_outboard_roof=needs_aileron_roof,
     )
     wing_solid, aileron_solid = aileron_gen.build_aileron_and_cutters(raw_wing_solid)
 
@@ -426,10 +493,19 @@ def generate_wing(
     chord_servo = wing_geom.get_chord_at(y_servo)
     x_servo = le_servo.x + (chord_servo * 0.50)
 
-    # 2. Top Side-Mounted Friction-Fit Servo Pocket + Feed-Through
-    servo_cutter, snap_tabs, servo_feed_xy, servo_info = servo_pocket_gen.create_geometry(
-        x_servo, y_servo, wing_geom
-    )
+    # 2. Top Side-Mounted Servo Pocket (glue-in hard-PLA tray when outboard & aero_structure)
+    y_pod_end = motor_span_y + motor_mount_gen.saddle_half_width
+    tray_wing = None
+    tray_printable = None
+    snap_tabs = None
+    if aero_structure and y_servo > y_pod_end:
+        servo_cutter, tray_wing, tray_printable, servo_feed_xy, servo_info = (
+            servo_pocket_gen.create_tray_and_cutout(x_servo, y_servo, wing_geom)
+        )
+    else:
+        servo_cutter, snap_tabs, servo_feed_xy, servo_info = (
+            servo_pocket_gen.create_geometry(x_servo, y_servo, wing_geom)
+        )
     servo_ref_solid = servo_pocket_gen.build_nominal_servo(x_servo, y_servo, wing_geom)
 
     # 2b. Standalone Glue-In Aileron Control Horn + Flush Inset Pocket
@@ -458,7 +534,10 @@ def generate_wing(
             min(cavity_center + cavity_half, root_exit_x),
         )
 
-    # 3. Bottom-Surface Press-Fit Keyhole Wire Channels into the connector cavity
+    # 3. Bottom-Surface Press-Fit Keyhole Wire Channels (Section 1 only when servo is outboard)
+    use_internal_servo_route = bool(
+        params.get("internal_servo_wire", y_servo > y_pod_end)
+    )
     wire_gen = WireChannelGenerator()
     wire_cutter, channel_lengths = wire_gen.create_all_channels(
         wing_geom=wing_geom,
@@ -467,12 +546,14 @@ def generate_wing(
         root_exit_x=root_exit_x,
         servo_wire_w=servo_pocket_gen.specs["wire_width"],
         servo_wire_t=servo_pocket_gen.specs["wire_thickness"],
-        esc_taper_start_x=motor_info["esc_taper_start_x_mm"],
+        esc_taper_start_y=motor_info["esc_taper_start_y_mm"],
+        esc_saddle_inboard_y=motor_info["esc_saddle_inboard_y_mm"],
         esc_recess_depth=motor_mount_gen.recess_depth,
         esc_z_c=motor_info["z_center_mm"],
         y_root_out=y_root_out,
         root_x_min=cavity_mouth["xmin"],
         root_x_max=cavity_mouth["xmax"],
+        include_servo_channel=not use_internal_servo_route,
     )
 
     # Apply electronics pockets and bottom press-fit channels to wing
@@ -481,9 +562,13 @@ def generate_wing(
         wing_solid = wing_solid.fuse(snap_tabs)
     wing_solid = wing_solid.cut(wire_cutter)
 
-    # 4. Root spar bore + M2 heat-set insert pockets for the Ranger mount
+    # 4. Root spar bore + M2 heat-set insert pockets + optional servo passthrough
     root_mount_gen = RootMount(interface=root_iface)
-    wing_solid, root_mount_info = root_mount_gen.apply(wing_solid, wing_geom)
+    wing_solid, root_mount_info = root_mount_gen.apply(
+        wing_solid,
+        wing_geom,
+        servo_passthrough_y_end=y_pod_end if use_internal_servo_route else None,
+    )
 
     # Add/Update Document Objects
     wing_obj = doc.getObject("MBSE_Parametric_Wing")
@@ -522,6 +607,14 @@ def generate_wing(
     horn_obj.Shape = horn_solid
     horn_obj.Label = "Aileron_Control_Horn"
 
+    tray_obj = None
+    if tray_wing is not None:
+        tray_obj = doc.getObject("MBSE_Servo_Tray")
+        if not tray_obj:
+            tray_obj = doc.addObject("Part::Feature", "MBSE_Servo_Tray")
+        tray_obj.Shape = tray_wing
+        tray_obj.Label = "Servo_Tray"
+
     doc.recompute()
 
     # Calculate Solid Mass & Physical Properties
@@ -555,6 +648,8 @@ def generate_wing(
         "root_chord_mm": root_chord,
         "tip_chord_mm": tip_chord,
         "sweep_deg": round(eff_sweep_deg, 4),
+        "sweep_kink_y_mm": round(sweep_kink_y_mm, 3) if use_cranked_sweep else None,
+        "outboard_sweep_deg": round(outboard_sweep_deg, 4) if use_cranked_sweep else None,
         "requested_sweep_deg": round(sweep_deg, 4),
         "max_sweep_deg": round(max_sweep_deg, 4),
         "sweep_clamped": sweep_clamped,
@@ -583,36 +678,42 @@ def generate_wing(
         os.makedirs(output_dir, exist_ok=True)
         if export_step:
             step_path = os.path.join(output_dir, "wing_assembly.step")
-            Part.export([wing_obj, aileron_obj, horn_obj, motor_top_obj, motor_bot_obj], step_path)
+            step_objs = [wing_obj, aileron_obj, horn_obj, motor_top_obj, motor_bot_obj]
+            if tray_obj is not None:
+                step_objs.append(tray_obj)
+            Part.export(step_objs, step_path)
             results["exported_files"].append(step_path)
         if export_stl:
             try:
-                from export_printables import write_mirrored_stl_pair
+                from export_printables import STL_MESH_KWARGS, write_mirrored_stl_pair
 
                 # +Y is the right wing. Each mesh is mirrored into left/.
-                stl_parts = (
-                    ("wing_main.stl", wing_solid, {"MaxLength": 5.0}),
-                    ("wing_aileron.stl", aileron_solid, {"MaxLength": 3.0}),
-                    ("motor_mount_top.stl", motor_top_solid, {"MaxLength": 2.0}),
-                    ("motor_mount_bottom.stl", motor_bot_solid, {"MaxLength": 2.0}),
-                    ("aileron_horn.stl", horn_solid, {"MaxLength": 1.5}),
-                )
-                for filename, shape, mesh_kwargs in stl_parts:
+                stl_parts = [
+                    ("wing_main.stl", wing_solid),
+                    ("wing_aileron.stl", aileron_solid),
+                    ("motor_mount_top.stl", motor_top_solid),
+                    ("motor_mount_bottom.stl", motor_bot_solid),
+                    ("aileron_horn.stl", horn_solid),
+                ]
+                for filename, shape in stl_parts:
                     results["exported_files"].extend(
                         write_mirrored_stl_pair(
-                            shape, output_dir, filename, **mesh_kwargs
+                            shape, output_dir, filename, **STL_MESH_KWARGS
                         )
                     )
-                compound = Part.makeCompound([
+                compound_shapes = [
                     wing_solid,
                     aileron_solid,
                     horn_solid,
                     motor_top_solid,
                     motor_bot_solid,
-                ])
+                ]
+                if tray_wing is not None:
+                    compound_shapes.append(tray_wing)
+                compound = Part.makeCompound(compound_shapes)
                 results["exported_files"].extend(
                     write_mirrored_stl_pair(
-                        compound, output_dir, "wing_assembly.stl", MaxLength=5.0
+                        compound, output_dir, "wing_assembly.stl", **STL_MESH_KWARGS
                     )
                 )
             except Exception as e:
@@ -638,10 +739,62 @@ def generate_wing(
                 saddle_half_width=motor_mount_gen.saddle_half_width,
                 max_segment_mm=float(params.get("max_segment_mm", 200.0)),
                 root_interface=root_iface,
+                spar_x=seat_x,
+                spar_diameter=root_iface.spar_diameter,
+                spar_insertion_depth=root_iface.spar_insertion_depth,
+                power_pod_split=bool(params.get("power_pod_split", True)),
+                aero_structure=aero_structure,
+                orient_sections_for_print=bool(
+                    params.get("orient_sections_for_print", True)
+                ),
+                servo_tray_printable=tray_printable,
+                slit_width_mm=params.get("slit_width_mm"),
             )
             results["exported_files"].extend(extra.get("exported_files", []))
             results["printable_sections"] = extra.get("sections")
             results["root_mount_export"] = extra.get("mount")
+
+            # Refine wing mass from per-section physical shell/LW-PLA estimates.
+            sec_meta = results.get("printable_sections") or {}
+            sec_details = sec_meta.get("section_details") or []
+            if sec_details and aero_structure:
+                pod_g = sum(
+                    s["estimated_mass_g"]
+                    for s in sec_details
+                    if s.get("material") == "PLA/PETG"
+                )
+                lw_wing_g = sum(
+                    s["estimated_mass_g"]
+                    for s in sec_details
+                    if s.get("material") != "PLA/PETG"
+                )
+                ail_g = float(
+                    (sec_meta.get("aileron_detail") or {}).get("estimated_mass_g", 0.0)
+                )
+                tray_g = (
+                    round(float(tray_wing.Volume) * 0.00124, 2)
+                    if tray_wing is not None
+                    else 0.0
+                )
+                horn_g = round(float(horn_solid.Volume) * 0.00124, 2)
+                clamshell_g = round(
+                    (float(motor_top_solid.Volume) + float(motor_bot_solid.Volume))
+                    * 0.0005,
+                    2,
+                )
+                per_side_g = pod_g + lw_wing_g + ail_g + tray_g + horn_g + clamshell_g
+                total_mass_g = 2.0 * per_side_g + hardware_mass_g
+                results["total_wing_mass_kg"] = round(total_mass_g / 1000.0, 3)
+                results["mass_breakdown_g"] = {
+                    "per_side_power_pod_g": round(pod_g, 2),
+                    "per_side_lw_pla_wing_g": round(lw_wing_g, 2),
+                    "per_side_lw_pla_aileron_g": round(ail_g, 2),
+                    "per_side_tray_horn_clamshell_g": round(
+                        tray_g + horn_g + clamshell_g, 2
+                    ),
+                    "hardware_both_sides_g": hardware_mass_g,
+                    "total_both_wings_g": round(total_mass_g, 1),
+                }
 
     print("__CAD_RESULT_JSON__:" + json.dumps(results))
     return results
@@ -662,6 +815,9 @@ def parse_cli_args():
     parser.add_argument("--spar-x-from-le", type=float, help="Spar station from root LE in mm")
     parser.add_argument("--spar-z-above-chord", type=float, help="Spar Z above chord line in mm")
     parser.add_argument("--buffer-thickness", type=float, help="Mount buffer thickness in mm")
+    parser.add_argument("--sweep-kink-y", type=float, help="Cranked sweep kink station Y in mm")
+    parser.add_argument("--outboard-sweep-deg", type=float, help="Outboard sweep angle beyond kink in deg")
+    parser.add_argument("--slit-width", type=float, help="Micro-slit width for continuous-path LW-PLA structure in mm")
 
     # In FreeCAD freecadcmd, extra arguments might precede our script
     args, unknown = parser.parse_known_args()
@@ -689,6 +845,12 @@ if __name__ == "__main__":
         input_params["spar_z_above_chord"] = cli_args.spar_z_above_chord
     if cli_args.buffer_thickness is not None:
         input_params["buffer_thickness"] = cli_args.buffer_thickness
+    if cli_args.sweep_kink_y is not None:
+        input_params["sweep_kink_y_mm"] = cli_args.sweep_kink_y
+    if cli_args.outboard_sweep_deg is not None:
+        input_params["outboard_sweep_deg"] = cli_args.outboard_sweep_deg
+    if cli_args.slit_width is not None:
+        input_params["slit_width_mm"] = cli_args.slit_width
 
     generate_wing(
         params=input_params,

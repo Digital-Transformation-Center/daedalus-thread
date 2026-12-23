@@ -15,6 +15,9 @@ CAVITY_ROOT_OVERSHOOT_MM = 0.5
 # 45-deg conical cap at the blind end of the vertical spar bore so it prints
 # without internal support while keeping full spar_insertion_depth.
 SPAR_END_CHAMFER_ANGLE_DEG = 45.0
+# Vertical servo wire tunnel dimensions through Section 1 (mm).
+DEFAULT_SERVO_PASSTHROUGH_W_MM = 8.0
+DEFAULT_SERVO_PASSTHROUGH_H_MM = 6.0
 
 
 class RootMount:
@@ -137,25 +140,79 @@ class RootMount:
         return z_floor, z_ceiling
 
     def build_cavity_cutter(self, wing_geom, z_bounds=None):
-        """Returns a bottom-opening electronics cavity cutter with top skin retained.
+        """Returns a bottom-opening rectangular electronics cavity cutter.
 
         Args:
             wing_geom: WingGeometry used to place the floor and ceiling.
             z_bounds: Optional (z_floor, z_ceiling); computed when omitted.
 
         Returns:
-            Part.Shape: Box cutter that exits the root face and lower skin.
+            Part.Shape: Rectangular cavity cutter.
         """
         iface = self.interface
         mouth = iface.cavity_mouth_wing_rect()
         if z_bounds is None:
             z_bounds = self.cavity_z_bounds(wing_geom)
         z_floor, z_ceiling = z_bounds
+        xmin = mouth["xmin"]
+        width_x = mouth["xmax"] - xmin
         return Part.makeBox(
-            mouth["xmax"] - mouth["xmin"],
+            width_x,
             iface.cavity_depth + CAVITY_ROOT_OVERSHOOT_MM,
             z_ceiling - z_floor,
-            App.Vector(mouth["xmin"], -CAVITY_ROOT_OVERSHOOT_MM, z_floor),
+            App.Vector(xmin, -CAVITY_ROOT_OVERSHOOT_MM, z_floor),
+        )
+
+    def build_servo_passthrough_cutter(
+        self,
+        wing_geom,
+        y_end,
+        width_x=DEFAULT_SERVO_PASSTHROUGH_W_MM,
+        height_z=DEFAULT_SERVO_PASSTHROUGH_H_MM,
+    ):
+        """Builds a vertical +Y tunnel from the root cavity to the power pod exit.
+
+        Args:
+            wing_geom: WingGeometry used to sample upper and lower skins.
+            y_end: Outboard span station of the power pod (mm).
+            width_x: Chordwise tunnel width (mm).
+            height_z: Requested tunnel height (mm).
+
+        Returns:
+            Part.Shape or None: Tunnel cutter, or None if local skin is too thin.
+        """
+        iface = self.interface
+        y_start = max(0.0, iface.cavity_depth - 1.0)
+        y_stop = float(y_end)
+        if y_stop <= y_start + 2.0:
+            return None
+
+        mouth = iface.cavity_mouth_wing_rect()
+        x_c = 0.5 * (mouth["xmin"] + mouth["xmax"])
+        half_w = 0.5 * float(width_x)
+        max_z_bot = float("-inf")
+        min_z_top = float("inf")
+        for i in range(9):
+            yi = y_start + (y_stop - y_start) * (i / 8.0)
+            for xi in (x_c - half_w, x_c, x_c + half_w):
+                zb, zt = wing_geom.get_surface_z(xi, yi)
+                max_z_bot = max(max_z_bot, zb)
+                min_z_top = min(min_z_top, zt)
+
+        skin_margin = 1.5
+        z_lo_lim = max_z_bot + skin_margin
+        z_hi_lim = min_z_top - skin_margin
+        avail_h = z_hi_lim - z_lo_lim
+        if avail_h < 3.0:
+            return None
+
+        clamped_h = min(float(height_z), avail_h)
+        z_c = 0.5 * (z_lo_lim + z_hi_lim)
+        return Part.makeBox(
+            float(width_x),
+            (y_stop + 1.0) - y_start,
+            clamped_h,
+            App.Vector(x_c - half_w, y_start, z_c - 0.5 * clamped_h),
         )
 
     def build_insert_cutters(self):
@@ -208,12 +265,14 @@ class RootMount:
             solid = solid.fuse(b)
         return solid.removeSplitter()
 
-    def apply(self, wing_solid, wing_geom):
-        """Applies spar bore, optional bosses, and insert pockets to the wing.
+    def apply(self, wing_solid, wing_geom, servo_passthrough_y_end=None):
+        """Applies spar bore, optional bosses, cavity, and passthrough to the wing.
 
         Args:
             wing_solid: Current wing Part.Solid.
             wing_geom: WingGeometry for validation and thickness checks.
+            servo_passthrough_y_end: Optional span station Y to extend a vertical
+                internal servo wire tunnel from the root cavity (mm).
 
         Returns:
             tuple: (modified_wing_solid, info_dict)
@@ -231,6 +290,15 @@ class RootMount:
         wing_solid = wing_solid.cut(
             self.build_cavity_cutter(wing_geom, z_bounds=(z_floor, z_ceiling))
         )
+
+        passthrough_end = None
+        if servo_passthrough_y_end is not None:
+            tunnel = self.build_servo_passthrough_cutter(
+                wing_geom, servo_passthrough_y_end
+            )
+            if tunnel is not None:
+                wing_solid = wing_solid.cut(tunnel)
+                passthrough_end = round(float(servo_passthrough_y_end), 3)
 
         info = {
             "spar_x_from_le_mm": round(iface.spar_x_from_le, 3),
@@ -255,5 +323,6 @@ class RootMount:
             "cavity_top_skin_mm": round(CAVITY_TOP_SKIN_MM, 3),
             "cavity_z_floor_mm": round(z_floor, 3),
             "cavity_z_ceiling_mm": round(z_ceiling, 3),
+            "servo_passthrough_y_end_mm": passthrough_end,
         }
         return wing_solid, info

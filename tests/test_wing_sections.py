@@ -13,6 +13,7 @@ from cad.components.wing_sections import (
     _socket_specs_at_cut,
     plan_aileron_stations,
     plan_cut_stations,
+    plan_power_pod_stations,
     protected_outboard_y,
     servo_joiner_keep_y,
     servo_outboard_extent,
@@ -200,9 +201,38 @@ def test_glue_clearance_and_socket_specs_tolerance():
         assert spec["socket_h"] - spec["joiner_h"] == pytest.approx(0.2)
 
 
+def test_plan_power_pod_stations_phase1_profiles():
+    """Power pod split puts Section 1 at 101.5 mm across all three Phase 1 wings."""
+    base = plan_power_pod_stations(400.0, motor_y=87.5, saddle_half_width=14.0)
+    assert base["stations"] == pytest.approx([0.0, 101.5, 250.75, 400.0])
+
+    compact = plan_power_pod_stations(365.0, motor_y=87.5, saddle_half_width=14.0)
+    assert compact["stations"] == pytest.approx([0.0, 101.5, 233.25, 365.0])
+
+    endurance = plan_power_pod_stations(500.0, motor_y=87.5, saddle_half_width=14.0)
+    assert endurance["stations"] == pytest.approx([0.0, 101.5, 300.75, 500.0])
+
+
 def test_planner_end_to_end_for_current_wing_params():
-    """WingSectionPlanner matches the compact MBSE_Params geometry case."""
-    planner = WingSectionPlanner(max_segment_mm=200.0, saddle_half_width=14.0)
+    """WingSectionPlanner supports both power_pod_split and legacy protected mode."""
+    pod_planner = WingSectionPlanner(
+        max_segment_mm=200.0, saddle_half_width=14.0, power_pod_split=True
+    )
+    pod_plan = pod_planner.plan(
+        half_span_mm=250.0,
+        motor_y=87.5,
+        servo_y=43.75,
+        servo_specs=HEEWING_SPECS,
+        aileron_y_start=25.0,
+        aileron_y_end=100.0,
+        tab_count=3,
+    )
+    assert pod_plan["stations"] == pytest.approx([0.0, 101.5, 250.0])
+    assert pod_plan["y_keep"] == pytest.approx(101.5)
+
+    planner = WingSectionPlanner(
+        max_segment_mm=200.0, saddle_half_width=14.0, power_pod_split=False
+    )
     plan = planner.plan(
         half_span_mm=250.0,
         motor_y=87.5,
@@ -314,7 +344,6 @@ def test_printable_sections_fit_and_contain_features():
         "assert max(s1ys) - min(s1ys) <= 200.5; "
         "assert min(s0ys) <= 0.5; "
         "assert max(s0ys) >= motor_y + mm.saddle_half_width - 0.5; "
-        "assert max(s0ys) >= servo_y; "
         "ails = built['aileron_shapes']; "
         "assert len(ails) == 1; "
         "ays = [v.Y for v in ails[0].Vertexes]; "
@@ -397,4 +426,135 @@ print('PIN_BORE_OK')
         raise AssertionError(
             "FreeCAD pin bore check failed\n"
             f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+        )
+
+
+def test_cranked_wing_geometry_le_continuity():
+    """Verifies cranked-sweep LE coordinates, kink continuity, and 2-deg dihedral."""
+    import math
+    from cad.components.wing_body import WingGeometry
+
+    wg = WingGeometry(
+        span=800.0,
+        root_chord=193.9,
+        tip_chord=126.1,
+        sweep_deg=-0.7857,
+        dihedral_deg=2.0,
+        raw_points=[],
+        sweep_kink_y_mm=115.0,
+        outboard_sweep_deg=15.0,
+    )
+    assert wg.has_sweep_kink is True
+
+    le_root = wg.get_le_position(0.0)
+    le_kink = wg.get_le_position(115.0)
+    le_tip = wg.get_le_position(400.0)
+
+    expected_kink_x = 115.0 * math.tan(math.radians(-0.7857))
+    expected_tip_x = expected_kink_x + (400.0 - 115.0) * math.tan(math.radians(15.0))
+    assert le_root.x == pytest.approx(0.0)
+    assert le_kink.x == pytest.approx(expected_kink_x, abs=1e-6)
+    assert le_tip.x == pytest.approx(expected_tip_x, abs=1e-6)
+    assert le_tip.z == pytest.approx(400.0 * math.tan(math.radians(2.0)), abs=1e-6)
+
+
+@pytest.mark.skipif(
+    find_freecad_cmd() is None,
+    reason="freecadcmd is required for real CAD solid verification",
+)
+def test_cranked_wing_cad_solids_and_sections(tmp_path):
+    """Builds the cranked +15 deg Phase 1 baseline wing and verifies STLs and sections."""
+    import os
+    from middleware.bridge_cad import run_headless_cad
+
+    out_dir = str(tmp_path / "cranked_baseline")
+    res = run_headless_cad(
+        params={
+            "span": 800.0,
+            "root_chord": 193.9,
+            "tip_chord": 126.1,
+            "sweep_deg": 3.5,
+            "dihedral_deg": 2.0,
+            "sweep_kink_y_mm": 115.0,
+            "outboard_sweep_deg": 15.0,
+        },
+        output_dir=out_dir,
+        export_step=False,
+        export_stl=True,
+        export_sections=True,
+        export_mount=True,
+        mock=False,
+    )
+    assert res["status"] == "success"
+    assert res["sweep_clamped"] is True
+    assert res["sweep_kink_y_mm"] == pytest.approx(115.0)
+    assert res["outboard_sweep_deg"] == pytest.approx(15.0)
+    assert res["electronics"]["wire_channels_mm"]["servo_channel_mm"] + 20.0 <= 200.0
+
+    for side in ("right", "left"):
+        for fname in (
+            "wing_main.stl",
+            "wing_aileron.stl",
+            "wing_section_01.stl",
+            "wing_section_02.stl",
+            "wing_joiner_01.stl",
+            "mount_bracket.stl",
+        ):
+            fpath = os.path.join(out_dir, side, fname)
+            assert os.path.isfile(fpath)
+            assert os.path.getsize(fpath) > 0
+
+
+@pytest.mark.skipif(
+    find_freecad_cmd() is None,
+    reason="freecadcmd is required for real CAD solid verification",
+)
+def test_power_pod_flat_faces_and_45deg_socket_cap():
+    """Verifies Section 1 ends at 101.5 mm with flat faces and 45-deg socket cap."""
+    freecad_cmd = find_freecad_cmd()
+    check_script = """
+import sys
+sys.path.insert(0, 'cad')
+import FreeCAD as App
+from components.airfoil import load_airfoil_points
+from components.wing_body import WingGeometry
+from components.wing_sections import WingSectionPlanner
+from components.servo_model import SERVO_SPECS
+
+pts = load_airfoil_points('cad/airfoils/NACA_2412.dat')
+wg = WingGeometry(800.0, 193.9, 126.1, 0.0, 2.0, pts, 115.0, 15.0)
+raw = wg.build_solid(2)
+ail_dummy = raw.copy()
+planner = WingSectionPlanner(max_segment_mm=200.0, saddle_half_width=14.0, power_pod_split=True)
+built = planner.build(
+    raw, ail_dummy, wg,
+    motor_y=87.5, servo_y=125.0, servo_specs=SERVO_SPECS['HeeWing_FX5G'],
+    aileron_y_start=120.0, aileron_y_end=320.0, tab_count=3,
+    spar_x=45.0, spar_diameter=4.4, spar_insertion_depth=150.0,
+)
+assert built['stations'] == [0.0, 101.5, 250.75, 400.0]
+secs = built['section_shapes']
+assert len(secs) == 3
+s0_ys = [v.Y for v in secs[0].Vertexes]
+s1_ys = [v.Y for v in secs[1].Vertexes]
+assert max(s0_ys) <= 101.55
+assert min(s1_ys) >= 101.45
+# Aft alignment socket at 55% chord (~100 mm) has 45-deg tapered cap past 113.5 mm.
+x_aft = wg.get_le_position(101.5).x + 0.55 * wg.get_chord_at(101.5)
+zb, zt = wg.get_surface_z(x_aft, 101.5)
+zc = 0.5 * (zb + zt)
+assert not secs[1].isInside(App.Vector(x_aft, 113.0, zc), 0.1, True)
+assert not secs[1].isInside(App.Vector(x_aft, 114.5, zc), 0.05, True)
+print('POWER_POD_SECTIONS_OK')
+"""
+    proc = subprocess.run(
+        [freecad_cmd, "-c", check_script],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+    )
+    if proc.returncode != 0 or "POWER_POD_SECTIONS_OK" not in proc.stdout:
+        raise AssertionError(
+            f"Power pod section check failed\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
         )

@@ -78,6 +78,52 @@ def make_teardrop_peg_prism(
     return face.extrude(App.Vector(0.0, 0.0, h))
 
 
+def make_wing_peg_bore_prism(x_center, y_center, z_start, height, radius):
+    """Builds a dual-teardrop bore prism with a 45-deg +Y roof for vertical printing.
+
+    Keeps the -X teardrop apex and 180-deg +X/-Y circular arc matching the
+    clamshell peg while adding a 45-deg +Y roof apex so the wing prints
+    vertically along +Y without bore roof overhangs.
+
+    Args:
+        x_center: Circle center X coordinate (mm).
+        y_center: Circle center Y coordinate (mm).
+        z_start: Base Z coordinate of the extrusion (mm).
+        height: Extrusion height along +Z (mm).
+        radius: Bore circular arc radius including clearance (mm).
+
+    Returns:
+        Part.Shape: Extruded dual-teardrop wing bore solid.
+    """
+    r = float(radius)
+    h = float(height)
+    if r <= 0.0:
+        raise ValueError(f"radius must be positive, got {radius}")
+    if h <= 0.0:
+        raise ValueError(f"height must be positive, got {height}")
+
+    xc = float(x_center)
+    yc = float(y_center)
+    z0 = float(z_start)
+    s2 = math.sqrt(0.5)
+    r2 = r * math.sqrt(2.0)
+
+    p_x_apex = App.Vector(xc - r2, yc, z0)
+    p_y_apex = App.Vector(xc, yc + r2, z0)
+    p_tr = App.Vector(xc + r * s2, yc + r * s2, z0)
+    p_br_mid = App.Vector(xc + r * s2, yc - r * s2, z0)
+    p_bl = App.Vector(xc - r * s2, yc - r * s2, z0)
+
+    edges = [
+        Part.LineSegment(p_x_apex, p_y_apex).toShape(),
+        Part.LineSegment(p_y_apex, p_tr).toShape(),
+        Part.Arc(p_tr, p_br_mid, p_bl).toShape(),
+        Part.LineSegment(p_bl, p_x_apex).toShape(),
+    ]
+    face = Part.Face(Part.Wire(edges))
+    return face.extrude(App.Vector(0.0, 0.0, h))
+
+
 def max_sweep_deg_for_spar(
     seat_x,
     spar_diameter=4.4,
@@ -174,6 +220,7 @@ class MotorMount:
         peg_dia=5.5,
         peg_clearance=0.2,
         peg_tip_radius=0.5,
+        clamshell_outboard_clearance_mm=0.2,
     ):
         self.span_y = float(span_y)
         self.protrusion = float(protrusion)
@@ -199,6 +246,7 @@ class MotorMount:
         self.peg_dia = float(peg_dia)
         self.peg_clearance = float(peg_clearance)
         self.peg_tip_radius = float(peg_tip_radius)
+        self.clamshell_outboard_clearance_mm = float(clamshell_outboard_clearance_mm)
 
     def peg_radius(self):
         """Returns the nominal clamping peg circular arc radius (mm)."""
@@ -366,7 +414,7 @@ class MotorMount:
 
         # 3. Aft clamping peg bore through the solid rear wing tongue
         x_peg = le.x + self.peg_offset_from_le
-        peg_bore = make_teardrop_peg_prism(
+        peg_bore = make_wing_peg_bore_prism(
             x_peg,
             y_c,
             z_c - 25.0,
@@ -384,7 +432,7 @@ class MotorMount:
     def _build_skin_conforming_outer_solid(self, wing_geom, raw_wing_solid, x_face, y_c, z_c, le):
         """Builds the outer clamshell envelope: straight rounded-rect motor nose + exact wing skin."""
         y0 = y_c - self.saddle_half_width
-        y1 = y_c + self.saddle_half_width
+        y1 = y_c + self.saddle_half_width - self.clamshell_outboard_clearance_mm
         x_saddle_end = le.x + self.saddle_length
 
         # Exact wing skin volume over [le.x - 1.0, x_saddle_end] x [y0, y1]
@@ -394,7 +442,7 @@ class MotorMount:
         ) - 1.0
         saddle_mask = Part.makeBox(
             x_saddle_end - x_skin_start,
-            2.0 * self.saddle_half_width,
+            y1 - y0,
             80.0,
             App.Vector(x_skin_start, y0, z_c - 40.0),
         )
@@ -459,7 +507,7 @@ class MotorMount:
         _, upper_recess, lower_recess = self._build_saddle_recesses(
             wing_geom, y0, y1, x_saddle_end
         )
-        peg_clear_mask = make_teardrop_peg_prism(
+        peg_clear_mask = make_wing_peg_bore_prism(
             x_peg,
             y_c,
             z_c - 30.0,
@@ -467,7 +515,8 @@ class MotorMount:
             self.peg_bore_radius() + 0.3,
         )
         peg_pillar_clear = peg_clear_mask.cut(upper_recess).cut(lower_recess)
-        shell = shell.cut(peg_pillar_clear)
+        if not peg_pillar_clear.isNull() and peg_pillar_clear.Volume > 1e-6:
+            shell = shell.cut(peg_pillar_clear)
 
         # 3. Cut front center bore, internal ESC cavity, pilot holes, and bottom motor wire notch
         x_dir = App.Vector(1, 0, 0)
@@ -570,8 +619,28 @@ class MotorMount:
         )
         bottom_bracket = bottom_bracket.cut(screw_clear.fuse(screw_head))
 
-        exit_x = x_saddle_end + 0.5
-        exit_y = y_c
+        # 6. Inboard (-Y) side wire relief in bottom_bracket's bay wall so ESC
+        #    wires exit ahead of the clamping peg and fixed carbon spar without
+        #    any enclosed passthroughs.
+        y_bay_in = y_c - self._bay_half_width()
+        y_esc_in = y_c - self.esc_cavity_width / 2.0
+        esc_power_x = x_esc_end - 9.0
+        esc_data_x = x_esc_end - 3.0
+        notch_box = Part.makeBox(
+            (x_esc_end + 0.5) - (esc_power_x - 2.0),
+            (y_esc_in + 0.1) - (y_bay_in - 0.5),
+            (z_c + 0.5) - (z_c - 20.0),
+            App.Vector(
+                esc_power_x - 2.0,
+                y_bay_in - 0.5,
+                z_c - 20.0,
+            ),
+        )
+        side_notch = notch_box.cut(lower_recess)
+        bottom_bracket = bottom_bracket.cut(side_notch)
+
+        exit_x = 0.5 * (esc_power_x + esc_data_x)
+        exit_y = y0 - 0.5
 
         info = {
             "x_face_mm": round(x_face, 2),
@@ -580,9 +649,18 @@ class MotorMount:
             "peg_x_mm": round(x_peg, 2),
             "peg_clearance_mm": round(self.peg_clearance, 3),
             "peg_tip_radius_mm": round(self.peg_tip_radius, 3),
+            "clamshell_outboard_clearance_mm": round(
+                self.clamshell_outboard_clearance_mm, 3
+            ),
+            "wing_peg_bore_mode": "dual_teardrop_45deg",
             "esc_cavity_depth_mm": round(self.esc_cavity_depth, 2),
             "esc_taper_start_x_mm": round(x_esc_end - 1.5, 2),
+            "esc_taper_start_y_mm": round(y_bay_in + 1.5, 2),
             "esc_saddle_end_x_mm": round(x_saddle_end, 2),
+            "esc_saddle_inboard_y_mm": round(y0, 2),
+            "esc_entry_side": "-y",
+            "esc_power_x_mm": round(esc_power_x, 2),
+            "esc_data_x_mm": round(esc_data_x, 2),
             "esc_power_y_mm": round(y_c - 5.0, 2),
             "esc_data_y_mm": round(y_c + 5.0, 2),
             "esc_wire_exit_xy_mm": [round(exit_x, 2), round(exit_y, 2)],

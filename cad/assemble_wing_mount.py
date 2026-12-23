@@ -225,6 +225,8 @@ def _rebuild_wing_geometry(geom_params):
         geom_params["sweep_deg"],
         geom_params["dihedral_deg"],
         raw_points,
+        sweep_kink_y_mm=geom_params.get("sweep_kink_y_mm"),
+        outboard_sweep_deg=geom_params.get("outboard_sweep_deg"),
     )
 
 
@@ -248,6 +250,10 @@ def _apply_printable_sections(doc, wing_result, geom_params):
     section_params["sweep_deg"] = float(
         wing_result.get("sweep_deg", geom_params["sweep_deg"])
     )
+    if wing_result.get("sweep_kink_y_mm") is not None:
+        section_params["sweep_kink_y_mm"] = float(wing_result["sweep_kink_y_mm"])
+    if wing_result.get("outboard_sweep_deg") is not None:
+        section_params["outboard_sweep_deg"] = float(wing_result["outboard_sweep_deg"])
     wing_geom = _rebuild_wing_geometry(section_params)
     elec = wing_result.get("electronics", {})
     motor_y = float(elec.get("motor", {}).get("y_center_mm", geom_params["motor_span_y"]))

@@ -185,6 +185,62 @@ def plan_cut_stations(
     }
 
 
+def plan_power_pod_stations(
+    half_span_mm,
+    motor_y,
+    saddle_half_width,
+    max_segment_mm=DEFAULT_MAX_SEGMENT_MM,
+):
+    """Plans spanwise cut stations with Section 1 ending at the motor saddle edge.
+
+    Args:
+        half_span_mm: Wing half-span length (mm).
+        motor_y: Motor saddle center Y (mm).
+        saddle_half_width: Motor saddle half-width along span (mm).
+        max_segment_mm: Maximum section length along Y (mm).
+
+    Returns:
+        dict: stations (list of Y), warning (str or None), protected_exceeds_max, y_pod.
+    """
+    half_span = float(half_span_mm)
+    max_seg = float(max_segment_mm)
+    y_pod = float(motor_y) + float(saddle_half_width)
+    if half_span <= 0.0:
+        raise ValueError("half_span_mm must be positive")
+    if max_seg <= 0.0:
+        raise ValueError("max_segment_mm must be positive")
+
+    if half_span <= y_pod + 1e-6:
+        return {
+            "stations": [0.0, round(half_span, 6)],
+            "warning": None,
+            "protected_exceeds_max": False,
+            "y_pod": y_pod,
+        }
+
+    protected_exceeds = y_pod > max_seg
+    warning = None
+    if protected_exceeds:
+        warning = (
+            f"Power pod y_pod={y_pod:.1f} mm exceeds max_segment="
+            f"{max_seg:.1f} mm; keeping power pod intact on section 1."
+        )
+
+    remaining = half_span - y_pod
+    n_out = max(1, int(math.ceil(remaining / max_seg)))
+    step = remaining / float(n_out)
+    stations = [0.0, round(y_pod, 6)]
+    for i in range(1, n_out):
+        stations.append(round(y_pod + i * step, 6))
+    stations.append(round(half_span, 6))
+    return {
+        "stations": stations,
+        "warning": warning,
+        "protected_exceeds_max": protected_exceeds,
+        "y_pod": y_pod,
+    }
+
+
 def plan_aileron_stations(
     aileron_y_start,
     aileron_y_end,
@@ -211,6 +267,63 @@ def plan_aileron_stations(
     """
     del wing_stations, max_segment_mm, tab_count
     return [float(aileron_y_start), float(aileron_y_end)]
+
+
+def plan_section_print_directions(
+    stations,
+    aileron_y_start,
+    aileron_y_end,
+    servo_y=None,
+    power_pod_y=None,
+):
+    """Chooses +y or -y vertical print orientation per section to avoid bay overhangs.
+
+    Orients the outboard section containing aileron_y_end tip-down (-y) when it
+    does not contain the servo or aileron_y_start, turning the aileron outboard
+    face into a zero-overhang wall stop with no 45-deg bay taper needed.
+
+    Args:
+        stations: Ordered wing section Y stations including 0 and half_span.
+        aileron_y_start: Aileron inboard Y (mm).
+        aileron_y_end: Aileron outboard Y (mm).
+        servo_y: Optional servo center Y (mm).
+        power_pod_y: Optional Power Pod outboard Y (mm).
+
+    Returns:
+        dict: section_directions (list of "+y"/"-y") and needs_aileron_outboard_roof.
+    """
+    a_start = float(aileron_y_start)
+    a_end = float(aileron_y_end)
+    directions = []
+    end_sec_dir = "+y"
+
+    for i in range(len(stations) - 1):
+        y0 = float(stations[i])
+        y1 = float(stations[i + 1])
+        is_pod = (i == 0) and (power_pod_y is None or y1 <= float(power_pod_y) + 1.0)
+        has_servo = servo_y is not None and (y0 - 1e-6 <= float(servo_y) <= y1 + 1e-6)
+        has_a_end = y0 + 1e-3 < a_end < y1 - 1e-3
+        has_a_start = a_start > y0 + 1e-3
+
+        if is_pod or has_servo:
+            sec_dir = "+y"
+        elif has_a_end and not has_a_start:
+            sec_dir = "-y"
+        else:
+            sec_dir = "+y"
+
+        directions.append(sec_dir)
+        if has_a_end:
+            end_sec_dir = sec_dir
+
+    at_cut_or_tip = a_end >= float(stations[-1]) - 1e-3 or any(
+        abs(a_end - float(s)) <= 1e-3 for s in stations
+    )
+    needs_roof = (not at_cut_or_tip) and (end_sec_dir == "+y")
+    return {
+        "section_directions": directions,
+        "needs_aileron_outboard_roof": needs_roof,
+    }
 
 
 def _require_freecad():
@@ -250,43 +363,40 @@ def _span_slice_box(y0, y1, ref_shape=None, pad=20.0):
     )
 
 
-def _rounded_rect_prism(x_c, y0, y1, z_c, width, height, radius=2.0):
-    """Builds a rounded-rectangle prism extruded along +Y from y0 to y1."""
+def _rounded_rect_wire(x_c, y_val, z_c, width, height, radius=2.0):
+    """Builds a closed rounded-rectangle Part.Wire in the XZ plane at Y = y_val."""
     _require_freecad()
-    hy = abs(y1 - y0)
-    if hy < 1e-6:
-        raise ValueError("Joiner prism has zero length")
     hx = 0.5 * float(width)
     hz = 0.5 * float(height)
-    r = min(float(radius), hx - 0.2, hz - 0.2)
-    y_start = min(y0, y1)
+    r = min(float(radius), hx - 0.15, hz - 0.15)
+    y_v = float(y_val)
 
     if r <= 0.05:
-        return Part.makeBox(
-            width,
-            hy,
-            height,
-            App.Vector(x_c - hx, y_start, z_c - hz),
-        )
+        pts = [
+            App.Vector(x_c - hx, y_v, z_c - hz),
+            App.Vector(x_c + hx, y_v, z_c - hz),
+            App.Vector(x_c + hx, y_v, z_c + hz),
+            App.Vector(x_c - hx, y_v, z_c + hz),
+            App.Vector(x_c - hx, y_v, z_c - hz),
+        ]
+        return Part.Wire(Part.makePolygon(pts))
 
-    # Build the rounded profile in the XZ plane at y_start, then extrude along Y.
     s2 = math.sqrt(0.5)
     pts = [
-        App.Vector(x_c + hx, y_start, z_c + hz - r),
-        App.Vector(x_c + hx - r + r * s2, y_start, z_c + hz - r + r * s2),
-        App.Vector(x_c + hx - r, y_start, z_c + hz),
-        App.Vector(x_c - hx + r, y_start, z_c + hz),
-        App.Vector(x_c - hx + r - r * s2, y_start, z_c + hz - r + r * s2),
-        App.Vector(x_c - hx, y_start, z_c + hz - r),
-        App.Vector(x_c - hx, y_start, z_c - hz + r),
-        App.Vector(x_c - hx + r - r * s2, y_start, z_c - hz + r - r * s2),
-        App.Vector(x_c - hx + r, y_start, z_c - hz),
-        App.Vector(x_c + hx - r, y_start, z_c - hz),
-        App.Vector(x_c + hx - r + r * s2, y_start, z_c - hz + r - r * s2),
-        App.Vector(x_c + hx, y_start, z_c - hz + r),
+        App.Vector(x_c + hx, y_v, z_c + hz - r),
+        App.Vector(x_c + hx - r + r * s2, y_v, z_c + hz - r + r * s2),
+        App.Vector(x_c + hx - r, y_v, z_c + hz),
+        App.Vector(x_c - hx + r, y_v, z_c + hz),
+        App.Vector(x_c - hx + r - r * s2, y_v, z_c + hz - r + r * s2),
+        App.Vector(x_c - hx, y_v, z_c + hz - r),
+        App.Vector(x_c - hx, y_v, z_c - hz + r),
+        App.Vector(x_c - hx + r - r * s2, y_v, z_c - hz + r - r * s2),
+        App.Vector(x_c - hx + r, y_v, z_c - hz),
+        App.Vector(x_c + hx - r, y_v, z_c - hz),
+        App.Vector(x_c + hx - r + r * s2, y_v, z_c - hz + r - r * s2),
+        App.Vector(x_c + hx, y_v, z_c - hz + r),
     ]
     edges = []
-    # Straight and arc edges alternating around the perimeter.
     corners = [
         (pts[0], pts[1], pts[2]),
         (pts[3], pts[4], pts[5]),
@@ -304,17 +414,32 @@ def _rounded_rect_prism(x_c, y0, y1, z_c, width, height, radius=2.0):
         edges.append(Part.Arc(a, b, c).toShape())
         s0, s1 = straights[i]
         edges.append(Part.LineSegment(s0, s1).toShape())
-    face = Part.Face(Part.Wire(edges))
+    return Part.Wire(edges)
+
+
+def _rounded_rect_prism(x_c, y0, y1, z_c, width, height, radius=2.0):
+    """Builds a rounded-rectangle prism extruded along +Y from y0 to y1."""
+    _require_freecad()
+    hy = abs(y1 - y0)
+    if hy < 1e-6:
+        raise ValueError("Joiner prism has zero length")
+    y_start = min(y0, y1)
+    wire = _rounded_rect_wire(x_c, y_start, z_c, width, height, radius=radius)
+    face = Part.Face(wire)
     return face.extrude(App.Vector(0.0, hy if y1 >= y0 else -hy, 0.0))
 
 
-def _socket_specs_at_cut(wing_geom, y_cut, hinge_x=None):
+def _socket_specs_at_cut(
+    wing_geom, y_cut, hinge_x=None, spar_x=None, spar_diameter=0.0
+):
     """Returns socket center specs at a cut station that fit inside the skin.
 
     Args:
         wing_geom: WingGeometry for local thickness sampling.
         y_cut: Cut station Y (mm).
         hinge_x: Optional aileron hinge X; sockets stay forward of this.
+        spar_x: Optional carbon spar center X; sockets keep clear of this.
+        spar_diameter: Optional carbon spar bore diameter (mm).
 
     Returns:
         list[dict]: Each entry has x, z, socket_w, socket_h, joiner_w, joiner_h.
@@ -326,6 +451,11 @@ def _socket_specs_at_cut(wing_geom, y_cut, hinge_x=None):
         x = le.x + ratio * chord
         if hinge_x is not None and x > float(hinge_x) - 4.0:
             continue
+        socket_w = min(SOCKET_WIDTH_MM, 0.22 * chord)
+        if spar_x is not None and float(spar_diameter) > 0.0:
+            min_sep = 0.5 * socket_w + 0.5 * float(spar_diameter) + 2.0
+            if abs(x - float(spar_x)) < min_sep:
+                continue
         z_bot, z_top = wing_geom.get_surface_z(x, y_cut)
         thickness = z_top - z_bot
         usable = thickness - 2.0 * MIN_SKIN_MM
@@ -333,7 +463,6 @@ def _socket_specs_at_cut(wing_geom, y_cut, hinge_x=None):
             continue
         socket_h = usable
         joiner_h = max(2.0, usable - 2.0 * GLUE_CLEARANCE_MM)
-        socket_w = min(SOCKET_WIDTH_MM, 0.22 * chord)
         joiner_w = max(2.0, socket_w - 2.0 * GLUE_CLEARANCE_MM)
         specs.append(
             {
@@ -348,22 +477,45 @@ def _socket_specs_at_cut(wing_geom, y_cut, hinge_x=None):
     return specs
 
 
-def _socket_cutters(specs, y_cut, depth=SOCKET_DEPTH_MM):
-    """Builds fused socket cavity cutters opening on both sides of y_cut."""
+def _socket_cutters(specs, y_cut, depth=SOCKET_DEPTH_MM, max_outboard_cap_mm=10.0):
+    """Builds socket cavity cutters with a 45-deg self-supporting outboard roof."""
     _require_freecad()
     solids = []
     for s in specs:
-        solids.append(
-            _rounded_rect_prism(
+        rad = min(2.0, 0.3 * s["socket_w"], 0.3 * s["socket_h"])
+        prism = _rounded_rect_prism(
+            s["x"],
+            y_cut - depth,
+            y_cut + depth,
+            s["z"],
+            s["socket_w"],
+            s["socket_h"],
+            radius=rad,
+        )
+        cap_len = min(
+            float(max_outboard_cap_mm),
+            0.5 * max(s["socket_w"], s["socket_h"]),
+        )
+        if cap_len > 0.5:
+            w_base = _rounded_rect_wire(
                 s["x"],
-                y_cut - depth,
                 y_cut + depth,
                 s["z"],
                 s["socket_w"],
                 s["socket_h"],
-                radius=min(2.0, 0.3 * s["socket_w"], 0.3 * s["socket_h"]),
+                radius=rad,
             )
-        )
+            w_tip = _rounded_rect_wire(
+                s["x"],
+                y_cut + depth + cap_len,
+                s["z"],
+                0.8,
+                0.8,
+                radius=0.2,
+            )
+            cap = Part.makeLoft([w_base, w_tip], True, True)
+            prism = prism.fuse(cap)
+        solids.append(prism)
     if not solids:
         return None
     cutter = solids[0]
@@ -436,7 +588,10 @@ def _refresh_solid(shape):
     _require_freecad()
     if shape is None or shape.isNull():
         return shape
-    cleaned = shape.removeSplitter()
+    try:
+        cleaned = shape.removeSplitter()
+    except Exception:
+        cleaned = shape
     solids = list(cleaned.Solids)
     if not solids:
         return cleaned
@@ -486,8 +641,13 @@ def split_wing_into_sections(
     stations,
     aileron_stations,
     aileron_hinge_x_fn=None,
+    spar_x=None,
+    spar_diameter=0.0,
+    spar_insertion_depth=0.0,
 ):
     """Slices wing and aileron solids and builds socketed joiners at each cut.
+
+    Every section mating face is kept flat for support-free vertical printing.
 
     Args:
         wing_solid: Full half-wing Part.Solid.
@@ -496,6 +656,9 @@ def split_wing_into_sections(
         stations: Wing Y stations including root and tip.
         aileron_stations: Aileron Y stations including its ends.
         aileron_hinge_x_fn: Optional callable(y) -> hinge X to keep sockets forward.
+        spar_x: Optional carbon spar center X (mm).
+        spar_diameter: Optional carbon spar bore diameter (mm).
+        spar_insertion_depth: Carbon spar insertion depth from root (mm).
 
     Returns:
         dict: section_shapes, aileron_shapes, joiner_shapes, stations, aileron_stations.
@@ -507,27 +670,27 @@ def split_wing_into_sections(
         piece = _slice_span_segment(wing_solid, y0, y1, ref_shape=wing_solid)
         section_shapes.append(piece)
 
-    # Cut sockets and apply skin rebate/lip at each internal wing station.
+    # Cut 45-deg capped alignment sockets at each internal wing station (flat faces).
     joiner_shapes = []
     for cut_i, y_cut in enumerate(stations[1:-1], start=1):
         hinge_x = aileron_hinge_x_fn(y_cut) if aileron_hinge_x_fn else None
-        specs = _socket_specs_at_cut(wing_geom, y_cut, hinge_x=hinge_x)
+        active_spar_x = (
+            spar_x
+            if (spar_x is not None and y_cut <= float(spar_insertion_depth) + 1e-6)
+            else None
+        )
+        specs = _socket_specs_at_cut(
+            wing_geom,
+            y_cut,
+            hinge_x=hinge_x,
+            spar_x=active_spar_x,
+            spar_diameter=spar_diameter,
+        )
         socket_cutter = _socket_cutters(specs, y_cut) if specs else None
         if socket_cutter is not None:
             # Inboard section index is cut_i - 1; outboard is cut_i.
             inboard = section_shapes[cut_i - 1].cut(socket_cutter)
             outboard = section_shapes[cut_i].cut(socket_cutter)
-
-            # Skin alignment: female rebate on inboard face, male lip on outboard.
-            cookie = _slice_span_segment(
-                wing_solid, y_cut - 0.05, y_cut + 0.05, ref_shape=wing_solid
-            )
-            rebate = _perimeter_rebate_cutter(cookie, y_cut, into_inboard=True)
-            if rebate is not None and not rebate.isNull():
-                inboard = inboard.cut(rebate)
-                # Male lip reuses the rebate ring, seated across the joint.
-                lip = rebate.copy()
-                outboard = outboard.fuse(lip)
 
             section_shapes[cut_i - 1] = _refresh_solid(inboard)
             section_shapes[cut_i] = _refresh_solid(outboard)
@@ -565,6 +728,7 @@ class WingSectionPlanner:
         max_segment_mm=DEFAULT_MAX_SEGMENT_MM,
         saddle_half_width=14.0,
         feature_margin_mm=FEATURE_MARGIN_MM,
+        power_pod_split=True,
     ):
         """Stores print and feature-clearance limits.
 
@@ -572,10 +736,12 @@ class WingSectionPlanner:
             max_segment_mm: Maximum section length along span (mm).
             saddle_half_width: Motor saddle half-width (mm).
             feature_margin_mm: Clearance past protected features (mm).
+            power_pod_split: When True, place cut 1 at motor_y + saddle_half_width.
         """
         self.max_segment_mm = float(max_segment_mm)
         self.saddle_half_width = float(saddle_half_width)
         self.feature_margin_mm = float(feature_margin_mm)
+        self.power_pod_split = bool(power_pod_split)
 
     def plan(
         self,
@@ -601,21 +767,30 @@ class WingSectionPlanner:
         Returns:
             dict: y_keep, wing plan fields, aileron_stations.
         """
-        y_keep = protected_outboard_y(
-            motor_y=motor_y,
-            saddle_half_width=self.saddle_half_width,
-            servo_y=servo_y,
-            servo_specs=servo_specs,
-            aileron_y_start=aileron_y_start,
-            aileron_y_end=aileron_y_end,
-            max_segment_mm=self.max_segment_mm,
-            margin_mm=self.feature_margin_mm,
-        )
-        wing_plan = plan_cut_stations(
-            half_span_mm=half_span_mm,
-            y_keep_mm=y_keep,
-            max_segment_mm=self.max_segment_mm,
-        )
+        if self.power_pod_split:
+            wing_plan = plan_power_pod_stations(
+                half_span_mm=half_span_mm,
+                motor_y=motor_y,
+                saddle_half_width=self.saddle_half_width,
+                max_segment_mm=self.max_segment_mm,
+            )
+            y_keep = wing_plan["y_pod"]
+        else:
+            y_keep = protected_outboard_y(
+                motor_y=motor_y,
+                saddle_half_width=self.saddle_half_width,
+                servo_y=servo_y,
+                servo_specs=servo_specs,
+                aileron_y_start=aileron_y_start,
+                aileron_y_end=aileron_y_end,
+                max_segment_mm=self.max_segment_mm,
+                margin_mm=self.feature_margin_mm,
+            )
+            wing_plan = plan_cut_stations(
+                half_span_mm=half_span_mm,
+                y_keep_mm=y_keep,
+                max_segment_mm=self.max_segment_mm,
+            )
         aileron_stations = plan_aileron_stations(
             aileron_y_start=aileron_y_start,
             aileron_y_end=aileron_y_end,
@@ -623,12 +798,23 @@ class WingSectionPlanner:
             max_segment_mm=self.max_segment_mm,
             tab_count=tab_count,
         )
+        dir_plan = plan_section_print_directions(
+            stations=wing_plan["stations"],
+            aileron_y_start=aileron_y_start,
+            aileron_y_end=aileron_y_end,
+            servo_y=servo_y,
+            power_pod_y=(
+                float(motor_y) + self.saddle_half_width if self.power_pod_split else None
+            ),
+        )
         return {
             "y_keep": y_keep,
             "stations": wing_plan["stations"],
             "warning": wing_plan["warning"],
             "protected_exceeds_max": wing_plan["protected_exceeds_max"],
             "aileron_stations": aileron_stations,
+            "section_directions": dir_plan["section_directions"],
+            "needs_aileron_outboard_roof": dir_plan["needs_aileron_outboard_roof"],
         }
 
     def build(
@@ -643,6 +829,9 @@ class WingSectionPlanner:
         aileron_y_end,
         tab_count=3,
         aileron_hinge_x_fn=None,
+        spar_x=None,
+        spar_diameter=0.0,
+        spar_insertion_depth=0.0,
     ):
         """Plans stations and returns sliced solids with joiners.
 
@@ -657,6 +846,9 @@ class WingSectionPlanner:
             aileron_y_end: Aileron outboard Y (mm).
             tab_count: Aileron hinge tab count.
             aileron_hinge_x_fn: Optional callable(y) -> hinge X.
+            spar_x: Optional carbon spar center X (mm).
+            spar_diameter: Optional carbon spar bore diameter (mm).
+            spar_insertion_depth: Carbon spar insertion depth from root (mm).
 
         Returns:
             dict: Plan metadata plus section_shapes, aileron_shapes, joiner_shapes.
@@ -679,6 +871,9 @@ class WingSectionPlanner:
             stations=plan["stations"],
             aileron_stations=plan["aileron_stations"],
             aileron_hinge_x_fn=aileron_hinge_x_fn,
+            spar_x=spar_x,
+            spar_diameter=spar_diameter,
+            spar_insertion_depth=spar_insertion_depth,
         )
         geom.update(plan)
         return geom

@@ -136,3 +136,46 @@ def test_mission_infeasible_inputs():
 
     with pytest.raises(ValueError, match="Payload mass must be positive"):
         size_wing(payload_mass_kg=0.0)
+
+
+def test_auto_sweep_solves_healthy_stability_margin_across_spans():
+    """Default T1-S sizing automatically sweeps outboard wing for >=14% SM and <=25% CG."""
+    baseline = size_wing()
+    compact = size_wing(
+        cruise_speed_min_mps=22.0,
+        stall_speed_max_mps=10.0,
+        target_span_mm=730.0,
+        flight_duration_min=15.0,
+        target_aspect_ratio=4.6,
+    )
+    endurance = size_wing(
+        cruise_speed_min_mps=13.0,
+        stall_speed_max_mps=8.0,
+        target_span_mm=1000.0,
+        flight_duration_min=30.0,
+        target_aspect_ratio=6.0,
+    )
+    max_span = size_wing(
+        cruise_speed_min_mps=13.0,
+        stall_speed_max_mps=8.0,
+        target_span_mm=1100.0,
+        flight_duration_min=30.0,
+        target_aspect_ratio=6.5,
+    )
+
+    for res in (baseline, compact, endurance, max_span):
+        assert res.auto_sweep_applied is True
+        assert res.outboard_sweep_deg is not None
+        assert res.predicted_static_margin_pct is not None
+        assert res.predicted_cg_pct_mac is not None
+        assert res.predicted_static_margin_pct >= 13.5
+        assert res.predicted_cg_pct_mac <= 25.5
+
+    assert compact.outboard_sweep_deg > baseline.outboard_sweep_deg > endurance.outboard_sweep_deg
+
+
+def test_manual_outboard_sweep_overrides_auto_solver():
+    """Passing an explicit outboard_sweep_deg disables automatic sweep solving."""
+    res = size_wing(outboard_sweep_deg=10.0)
+    assert res.auto_sweep_applied is False
+    assert res.outboard_sweep_deg == pytest.approx(10.0)

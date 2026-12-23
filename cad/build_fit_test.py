@@ -89,16 +89,13 @@ def build_fit_test(feature_ids=None, params=None, output_dir=None, export_stl=Tr
         os.makedirs(output_dir, exist_ok=True)
         try:
             import MeshPart
+            from export_printables import STL_MESH_KWARGS
 
             for fid in ids:
                 stl_path = os.path.join(output_dir, f"fit_test_{fid}.stl")
-                # Standard OCCT tessellation guarantees watertight flat faces
-                # where MEFISTO_2D (MaxLength) can drop complex stepped pockets.
                 mesh = MeshPart.meshFromShape(
                     Shape=parts[fid],
-                    LinearDeflection=0.05,
-                    AngularDeflection=0.25,
-                    Relative=False,
+                    **STL_MESH_KWARGS,
                 )
                 mesh.write(stl_path)
                 results["exported_files"].append(stl_path)

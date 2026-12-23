@@ -18,7 +18,9 @@
       "span_limit_mm": 1100.0,
       "target_span_mm": 800.0,
       "duration_min": 20.0,
-      "aspect_ratio": 5.0
+      "aspect_ratio": 5.0,
+      "sweep_kink_y_mm": 115.0,
+      "outboard_sweep_deg": null
     },
     {
       "id": "icarus-compact",
@@ -29,7 +31,9 @@
       "span_limit_mm": 1100.0,
       "target_span_mm": 730.0,
       "duration_min": 15.0,
-      "aspect_ratio": 4.6
+      "aspect_ratio": 4.6,
+      "sweep_kink_y_mm": 115.0,
+      "outboard_sweep_deg": null
     },
     {
       "id": "icarus-endurance",
@@ -40,7 +44,9 @@
       "span_limit_mm": 1100.0,
       "target_span_mm": 1000.0,
       "duration_min": 30.0,
-      "aspect_ratio": 6.0
+      "aspect_ratio": 6.0,
+      "sweep_kink_y_mm": 115.0,
+      "outboard_sweep_deg": null
     }
   ]
 }

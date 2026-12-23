@@ -19,15 +19,21 @@ from middleware.sizing.platform import (
     T1S_CRUISE_MPS,
     T1S_DURATION_MIN,
     T1S_FUSELAGE_AVIONICS_KG,
+    T1S_OUTBOARD_SWEEP_DEG,
     T1S_PAYLOAD_KG,
     T1S_SPAN_LIMIT_MM,
     T1S_STALL_LIMIT_MPS,
+    T1S_SWEEP_KINK_Y_MM,
     T1S_TAPER_RATIO,
     T1S_WING_HARDWARE_G,
 )
 from middleware.sizing.powertrain import (
     evaluate_powertrain,
     PowertrainMetrics,
+)
+from middleware.sizing.stability import (
+    evaluate_t1s_longitudinal_balance,
+    solve_stable_outboard_sweep,
 )
 
 
@@ -57,6 +63,11 @@ class AeroSizingResult:
     achievable_duration_min: float = 30.0
     cruise_power_watts: float = 75.0
     lift_to_drag_ratio: float = 10.0
+    sweep_kink_y_mm: Optional[float] = None
+    outboard_sweep_deg: Optional[float] = None
+    auto_sweep_applied: bool = False
+    predicted_cg_pct_mac: Optional[float] = None
+    predicted_static_margin_pct: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Converts result to dictionary representation."""
@@ -112,6 +123,9 @@ def size_wing(
     fixed_battery_mass_kg: Optional[float] = OVONIC_4S_1550_MASS_KG,
     specific_energy_wh_kg: float = OVONIC_4S_1550_SPECIFIC_ENERGY_WH_KG,
     hardware_mass_g: float = T1S_WING_HARDWARE_G,
+    sweep_kink_y_mm: Optional[float] = T1S_SWEEP_KINK_Y_MM,
+    outboard_sweep_deg: Optional[float] = None,
+    auto_sweep: bool = True,
 ) -> AeroSizingResult:
     """Sizes wing geometry and vehicle mass from mission parameters.
 
@@ -265,6 +279,48 @@ def size_wing(
     cruise_power = pt_metrics.cruise_power_watts if pt_metrics else 70.0
     achievable_duration = pt_metrics.achievable_duration_min if pt_metrics else flight_duration_min
 
+    # 3. Stability-driven outboard sweep (when cranked T1-S wing is sized with fixed pack).
+    resolved_outboard_sweep = outboard_sweep_deg
+    auto_sweep_applied = False
+    predicted_cg_pct_mac: Optional[float] = None
+    predicted_static_margin_pct: Optional[float] = None
+
+    if pack_is_fixed and not fixed_mass_mode:
+        if (
+            resolved_outboard_sweep is None
+            and auto_sweep
+            and sweep_kink_y_mm is not None
+            and 0.5 * span_mm > sweep_kink_y_mm
+        ):
+            sweep_res = solve_stable_outboard_sweep(
+                span_mm=span_mm,
+                root_chord_mm=root_chord_mm,
+                tip_chord_mm=tip_chord_mm,
+                cad_wing_mass_g=wing_mass * 1000.0,
+                sweep_kink_y_mm=sweep_kink_y_mm,
+                payload_mass_g=payload_mass_kg * 1000.0,
+            )
+            resolved_outboard_sweep = sweep_res.outboard_sweep_deg
+            auto_sweep_applied = True
+            predicted_cg_pct_mac = sweep_res.cg_pct_mac
+            predicted_static_margin_pct = sweep_res.static_margin_pct
+        else:
+            if resolved_outboard_sweep is None:
+                resolved_outboard_sweep = T1S_OUTBOARD_SWEEP_DEG
+            cg_pct, _, sm_pct = evaluate_t1s_longitudinal_balance(
+                span_mm=span_mm,
+                root_chord_mm=root_chord_mm,
+                tip_chord_mm=tip_chord_mm,
+                cad_wing_mass_g=wing_mass * 1000.0,
+                outboard_sweep_deg=resolved_outboard_sweep,
+                sweep_kink_y_mm=sweep_kink_y_mm,
+                payload_mass_g=payload_mass_kg * 1000.0,
+            )
+            predicted_cg_pct_mac = round(cg_pct, 2)
+            predicted_static_margin_pct = round(sm_pct, 2)
+    elif resolved_outboard_sweep is None:
+        resolved_outboard_sweep = T1S_OUTBOARD_SWEEP_DEG
+
     return AeroSizingResult(
         wing_area_m2=wing_area_m2,
         span_mm=span_mm,
@@ -288,5 +344,10 @@ def size_wing(
         flight_duration_target_min=round(flight_duration_min, 1),
         achievable_duration_min=round(achievable_duration, 1),
         cruise_power_watts=round(cruise_power, 2),
-        lift_to_drag_ratio=ld_ratio
+        lift_to_drag_ratio=ld_ratio,
+        sweep_kink_y_mm=sweep_kink_y_mm,
+        outboard_sweep_deg=resolved_outboard_sweep,
+        auto_sweep_applied=auto_sweep_applied,
+        predicted_cg_pct_mac=predicted_cg_pct_mac,
+        predicted_static_margin_pct=predicted_static_margin_pct,
     )

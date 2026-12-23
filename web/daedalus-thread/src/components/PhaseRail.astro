@@ -76,7 +76,7 @@
     position: absolute;
     left: -1px;
     width: 2px;
-    background: var(--sl-color-gray-5);
+    background: var(--dt-hairline);
   }
 
   .glow-line {
@@ -84,12 +84,7 @@
     left: -1px;
     width: 2px;
     height: 0px;
-    background: linear-gradient(
-      to bottom,
-      var(--sl-color-accent),
-      var(--sl-color-accent-high)
-    );
-    box-shadow: 0 0 8px var(--sl-color-accent-high);
+    background: var(--dt-fg);
     transition: height 0.1s linear;
   }
 
@@ -105,23 +100,36 @@
     width: 1.8rem;
     height: 1.8rem;
     border-radius: 50%;
-    background: var(--sl-color-bg);
-    border: 2px solid var(--sl-color-gray-4);
-    color: var(--sl-color-gray-3);
+    background: var(--dt-bg);
+    border: 1.5px solid var(--dt-hairline);
+    color: var(--dt-muted);
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 0.75rem;
-    font-weight: 700;
-    font-family: monospace;
-    transition: all 0.3s ease;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    transition: all 0.25s ease;
     z-index: 2;
   }
 
   :global(.phase-node.active) {
-    border-color: var(--sl-color-accent-high);
-    background: var(--sl-color-accent-high);
-    color: var(--sl-color-text-invert);
-    box-shadow: 0 0 12px var(--sl-color-accent-high);
+    border-color: var(--dt-cta-bg);
+    background: var(--dt-cta-bg);
+    color: var(--dt-cta-fg);
+  }
+
+  @media (max-width: 600px) {
+    .phase-rail-container {
+      padding-left: 2rem;
+      margin-left: 0.75rem;
+    }
+
+    :global(.phase-node) {
+      left: -2.85rem;
+      width: 1.65rem;
+      height: 1.65rem;
+      font-size: 0.7rem;
+    }
   }
 </style>

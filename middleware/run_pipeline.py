@@ -25,6 +25,8 @@ from middleware.sizing.platform import (
     OVONIC_4S_1550_SPECIFIC_ENERGY_WH_KG,
     T1S_BASELINE_SPAN_MM,
     T1S_FUSELAGE_AVIONICS_KG,
+    T1S_OUTBOARD_SWEEP_DEG,
+    T1S_SWEEP_KINK_Y_MM,
     T1S_WING_HARDWARE_G,
 )
 from middleware.bridge_cad import run_headless_cad
@@ -47,7 +49,10 @@ def run_pipeline(
     target_span: Optional[float] = None,
     duration: Optional[float] = None,
     aspect_ratio: Optional[float] = None,
-    total_mass: Optional[float] = None
+    total_mass: Optional[float] = None,
+    sweep_kink_y_mm: Optional[float] = None,
+    outboard_sweep_deg: Optional[float] = None,
+    auto_sweep: bool = True,
 ) -> int:
     """Executes the Phase 1 Digital Thread orchestration."""
     os.makedirs(output_dir, exist_ok=True)
@@ -105,6 +110,9 @@ def run_pipeline(
         specific_energy_wh_kg=OVONIC_4S_1550_SPECIFIC_ENERGY_WH_KG,
         cots_base_mass_kg=T1S_FUSELAGE_AVIONICS_KG,
         hardware_mass_g=T1S_WING_HARDWARE_G,
+        sweep_kink_y_mm=T1S_SWEEP_KINK_Y_MM if sweep_kink_y_mm is None else sweep_kink_y_mm,
+        outboard_sweep_deg=outboard_sweep_deg,
+        auto_sweep=auto_sweep,
     )
 
     print(f"Sized Vehicle Mass Budget:")
@@ -119,6 +127,14 @@ def run_pipeline(
     print(f"  Wing Area:        {aero_sizing.wing_area_m2} m^2")
     print(f"  Cruise Power:     {aero_sizing.cruise_power_watts} W")
     print(f"  Calculated Stall: {aero_sizing.calculated_stall_speed_mps} m/s")
+    if aero_sizing.sweep_kink_y_mm is not None and aero_sizing.outboard_sweep_deg is not None:
+        sweep_mode = "auto-solved" if aero_sizing.auto_sweep_applied else "manual"
+        print(
+            f"  Cranked Sweep:    +{aero_sizing.outboard_sweep_deg} deg outboard of "
+            f"{aero_sizing.sweep_kink_y_mm} mm ({sweep_mode}, "
+            f"CG {aero_sizing.predicted_cg_pct_mac}% MAC, "
+            f"SM {aero_sizing.predicted_static_margin_pct:+.1f}%)"
+        )
 
     # 3. Parametric CAD Generation & Mass Extraction
     print("\n[Step 3/5] Driving Parametric CAD via Headless FreeCAD...")
@@ -130,6 +146,10 @@ def run_pipeline(
         "dihedral_deg": aero_sizing.dihedral_deg,
         "airfoil_path": "airfoils/NACA_2412.dat"
     }
+    if aero_sizing.sweep_kink_y_mm is not None:
+        cad_params["sweep_kink_y_mm"] = aero_sizing.sweep_kink_y_mm
+    if aero_sizing.outboard_sweep_deg is not None:
+        cad_params["outboard_sweep_deg"] = aero_sizing.outboard_sweep_deg
 
     if export_sections is None:
         export_sections = export_stl
@@ -177,6 +197,29 @@ def run_pipeline(
         json.dump(report, f, indent=2)
     print(f"\nVerification report written to: {report_path}")
 
+    # Calibrated real-world flight performance & battery-strap recommendation
+    try:
+        from middleware.flight_performance import analyze_wing
+
+        perf = analyze_wing(output_dir)
+        perf_path = os.path.join(output_dir, "flight_performance.json")
+        with open(perf_path, "w", encoding="utf-8") as f:
+            json.dump(perf, f, indent=2)
+        m25 = perf["strap_recommendations"]["maiden_25_mac"]
+        m_pt = m25["metrics"]
+        if m25["required_nose_ballast_g"] > 0:
+            strap_note = f"Nose stop (0 mm) + {m25['required_nose_ballast_g']:.0f} g nose ballast for 25% MAC"
+        else:
+            strap_note = f"Strap front edge +{m25['battery_slide_mm']:.1f} mm aft of nose stop"
+        print(
+            f"Calibrated T1-S Performance ({m_pt['auw_g']:.0f} g AUW): "
+            f"{strap_note} | SM {m_pt['static_margin_pct']:+.1f}% | "
+            f"Stall {m_pt['trimmed_stall_speed_mps']:.2f} m/s | "
+            f"Best L/D {m_pt['trimmed_ld']:.2f} ({m_pt['endurance_min']:.1f} min)"
+        )
+    except Exception as err:
+        print(f"Notice: Skipped calibrated performance summary ({err})")
+
     return 0 if report.get("overall_pass") else 1
 
 
@@ -202,6 +245,9 @@ def main():
     parser.add_argument("--target-span", type=float, help="Target wingspan in mm")
     parser.add_argument("--duration", type=float, help="Target flight duration in minutes")
     parser.add_argument("--total-mass", type=float, help="Optional manual AUW override in kg")
+    parser.add_argument("--sweep-kink-y", type=float, help="Cranked sweep kink station Y in mm")
+    parser.add_argument("--outboard-sweep-deg", type=float, help="Outboard sweep angle beyond kink in deg")
+    parser.add_argument("--no-auto-sweep", action="store_true", help="Disable automatic stability sweep solver")
 
     args = parser.parse_args()
     if args.all_profiles or args.profile:
@@ -240,6 +286,9 @@ def main():
         total_mass=args.total_mass,
         export_sections=True if args.export_sections else None,
         export_mount=True if args.export_mount else None,
+        sweep_kink_y_mm=args.sweep_kink_y,
+        outboard_sweep_deg=args.outboard_sweep_deg,
+        auto_sweep=not args.no_auto_sweep,
     ))
 
 
