@@ -1,110 +1,84 @@
 ---
 title: Daedalus Thread
-description: An open-source digital thread platform enabling researchers to field custom fixed-wing UAVs in under 48 hours.
+description: An open-source platform that turns mission goals into 3D-printable fixed-wing aircraft in under 48 hours.
 template: splash
 hero:
-  tagline: Mission requirements to airborne fixed-wing sUAS in under 48 hours via a parametric digital thread testbed.
+  tagline: From mission idea to flying aircraft in under 48 hours.
   actions:
-    - text: Project Overview
-      link: /daedalus-thread/about/overview/
+    - text: Launch Studio
+      link: /daedalus-thread/studio/
       icon: right-arrow
       variant: primary
-    - text: GitHub Repository
+    - text: Project Overview
+      link: /daedalus-thread/about/overview/
+      variant: secondary
+    - text: GitHub
       link: https://github.com/Digital-Transformation-Center/daedalus-thread
       icon: external
+      variant: minimal
 ---
 
-import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import ScrollNarrative from '../../components/landing/ScrollNarrative.astro';
+import MissionCompareCard from '../../components/landing/MissionCompareCard.astro';
+import StudioBento from '../../components/landing/StudioBento.astro';
 
-## Documentation & Navigation
+<ScrollNarrative />
+
+<MissionCompareCard />
+
+---
+
+## Daedalus Thread Studio
+
+Design, balance, and test-fly your custom wing right in the browser:
+
+<StudioBento />
+
+---
+
+## How It Works
+
+Daedalus Thread connects every step from mission idea to physical flight in one automated chain:
+
+1. **Define the Mission:** Set target speed, flight time, and payload weight.
+2. **Automatic Sizing &amp; Balance:** Software calculates the right wing shape and sweep so the plane balances naturally.
+3. **3D-Printable Kit:** Ready-to-print wing sections, motor mounts, and snap-together joiners export automatically.
+4. **Verify &amp; Fly:** Check battery placement and test-fly the exact aircraft in 3D before printing.
+
+---
+
+## Roadmap &amp; Documentation
+
+Phase 1 is complete, turning mission goals into zero-support 3D-printable wing kits for a real off-the-shelf aircraft.
+
+| Phase | Goal | Status |
+| :--- | :--- | :--- |
+| **Phase 1: Custom Wings** | Mission-driven 3D-printable wings and interactive 3D flight studio | **Complete** |
+| **Phase 2: Full Airframe** | Automated custom fuselage, tail, and battery sizing | Planned |
+| **Phase 3: Propulsion &amp; Autonomy** | Automated motor selection and waypoint flight planning | Planned |
+| **Phase 4: Live Flight Insights** | Real-time flight telemetry and performance comparison | Planned |
+| **Phase 5: Modular Payloads** | Quick-swap sensor and compute bays in under 5 minutes | Planned |
 
 <CardGrid>
   <LinkCard
-    title="About & Overview"
-    description="Explore project charter, scope, and bi-directional Digital Thread architecture."
-    href="/daedalus-thread/about/overview/"
+    title="Phase 1 Complete Update"
+    description="See the latest milestone report, photos, and interactive 3D wing model."
+    href="/daedalus-thread/updates/"
   />
   <LinkCard
-    title="Digital Thread Architecture"
-    description="Learn how SysML mission requirements connect to automated CAD."
-    href="/daedalus-thread/about/digital-thread/"
+    title="Build & Print Guide"
+    description="Step-by-step instructions to generate, 3D-print, and assemble a wing kit."
+    href="/daedalus-thread/guides/phase-1-pipeline/"
   />
   <LinkCard
-    title="Project Roadmap & Phases"
-    description="Review the 5-phase aerial platform hardware and software roadmap."
+    title="Project Roadmap"
+    description="Follow our five-phase plan from custom wings to modular autonomous aircraft."
     href="/daedalus-thread/roadmap/phases/"
   />
   <LinkCard
-    title="Research Case Studies"
-    description="Toolchain assessment, software friction benchmarks, and trial metrics."
-    href="/daedalus-thread/research/case-studies/"
-  />
-  <LinkCard
-    title="Project Updates & Devlog"
-    description="Chronological progress feed, devlog updates, and flight test logs."
-    href="/daedalus-thread/updates/"
+    title="Open Source Downloads"
+    description="Explore the models, software tools, and research case studies."
+    href="/daedalus-thread/downloads/open-source-assets/"
   />
 </CardGrid>
-
----
-
-## Project Pillars
-
-<CardGrid stagger>
-  <Card title="Bi-Directional Digital Thread" icon="setting">
-    Forming a complete, end-to-end digital thread that directly connects high-level SysML mission requirements to dynamic CAD parameters, physical manufacturing, and software outputs.
-  </Card>
-  <Card title="Real-World Toolchain Assessment" icon="laptop">
-    Implementing and stress-testing commercial digital thread tools to capture data friction, software interoperability bottlenecks, and toolchain performance in real workflows.
-  </Card>
-  <Card title="Open MOSA Aerial Platform" icon="puzzle">
-    Building a fully open-source air platform adhering to Modular Open Systems Approach (MOSA) standards, giving integration testers an affordable, customizable testbed for payloads and autonomy.
-  </Card>
-  <Card title="Collaborative & Workforce Platform" icon="open-book">
-    Providing an expanding and evolving aerial system designed to foster community integration, collaborative research, and hands-on training for early-career engineers.
-  </Card>
-</CardGrid>
-
----
-
-## Development Roadmap
-
-<CardGrid>
-  <LinkCard
-    title="Phase 1: Aerodynamic Digital Thread"
-    description="Establishes the SysML-to-CAD pipeline driving custom requirement-driven wing geometry."
-    href="/daedalus-thread/roadmap/phases/#phase-1"
-  />
-  <LinkCard
-    title="Phase 2: Full Airframe Parametric Synthesis"
-    description="Automates full fuselage and empennage generation with dynamic battery selection."
-    href="/daedalus-thread/roadmap/phases/#phase-2"
-  />
-  <LinkCard
-    title="Phase 3: Propulsion Sizing & Automated Flight"
-    description="Integrates catalog hardware selection, flight controller generation, and waypoint missions."
-    href="/daedalus-thread/roadmap/phases/#phase-3"
-  />
-  <LinkCard
-    title="Phase 4: Mission Insights & Dashboarding"
-    description="Deploys real-time in-flight telemetry, live endurance analytics, and model validation."
-    href="/daedalus-thread/roadmap/phases/#phase-4"
-  />
-  <LinkCard
-    title="Phase 5: MOSA Modular Payload & Compute"
-    description="Standardized interfaces enabling rapid sensor and compute adaptation."
-    href="/daedalus-thread/roadmap/phases/#phase-5"
-  />
-</CardGrid>
-
----
-
-## Core Benchmark Metrics
-
-| Metric | Target Goal | Project Impact |
-| :--- | :--- | :--- |
-| **Design Latency** | Requirement adjustment to CAD update | < 4 hours total |
-| **Wing Fabrication** | MBSE design lock to physical wing | < 48 hours turnaround |
-| **Digital Twin Precision** | External wing envelope comparison | ±1.5 mm tolerance |
-| **NRE Hours** | Design hours vs traditional workflows | > 60% reduction |
-| **Field Swappability** | Wing or payload module exchange | < 5 minutes with hand tools |

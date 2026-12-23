@@ -18,6 +18,7 @@ export default defineConfig({
 		starlight({
 			customCss: [
 				'katex/dist/katex.min.css',
+				'./src/styles/monochrome.css',
 			],
 			title: 'Daedalus Thread',
 			logo: {
@@ -31,6 +32,15 @@ export default defineConfig({
 			},
 			sidebar: [
 				{
+					label: 'Interactive Tools',
+					items: [
+						{ label: 'Daedalus Studio', link: '/studio/' },
+						{ label: '1. Wing Design', link: '/configurator/' },
+						{ label: '2. Pre-Flight Balance', link: '/performance/' },
+						{ label: '3. 3D Flight Simulator', link: '/simulator/' },
+					],
+				},
+				{
 					label: 'About',
 					collapsed: true,
 					items: [
@@ -43,6 +53,21 @@ export default defineConfig({
 					collapsed: true,
 					items: [
 						{ label: 'Project Phases', slug: 'roadmap/phases' },
+						{ label: 'Milestones', slug: 'roadmap/milestones' },
+					],
+				},
+				{
+					label: 'Guides',
+					collapsed: true,
+					items: [
+						{ label: 'Phase 1 Pipeline', slug: 'guides/phase-1-pipeline' },
+					],
+				},
+				{
+					label: 'Downloads',
+					collapsed: true,
+					items: [
+						{ label: 'Open Source Assets', slug: 'downloads/open-source-assets' },
 					],
 				},
 				{

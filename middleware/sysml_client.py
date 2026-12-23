@@ -6,11 +6,68 @@ SysML v2 REST API, with an offline fallback for CI/CD and offline development.
 
 import os
 import re
+import json
 from typing import Dict, Any, Optional
 import requests
 
 DEFAULT_SERVER_URL = "http://localhost:9000"
 DEFAULT_PROJECT_NAME = "Icarus-DT1"
+
+REQUIREMENT_SCALAR_KEYS = {
+    "maxStallSpeed",
+    "minCruiseSpeed",
+    "minPayloadMass",
+    "maxWingspan",
+    "maxWingMass",
+    "minFlightDuration",
+    "baselineSpan",
+    "totalMass",
+    "airfoilMaxCL",
+    "airfoilThickness",
+    "targetAspectRatio",
+}
+
+
+def extract_requirement_scalars(payload: Any) -> Dict[str, float]:
+    """Walks an API payload and collects known numeric requirement names.
+
+    Args:
+        payload: JSON object or list returned by the SysML v2 API.
+
+    Returns:
+        dict: Requirement name to float value.
+    """
+    found: Dict[str, float] = {}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            name = node.get("name") or node.get("declaredName")
+            if name in REQUIREMENT_SCALAR_KEYS:
+                value = _number_in(node)
+                if value is not None:
+                    found[str(name)] = value
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(payload)
+    return found
+
+
+def _number_in(node: Dict[str, Any]) -> Optional[float]:
+    """Returns the first numeric value stored on a requirement attribute node."""
+    for key in ("value", "operator", "amount"):
+        raw = node.get(key)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            return float(raw)
+        if isinstance(raw, str):
+            try:
+                return float(raw)
+            except ValueError:
+                continue
+    return None
 
 
 class SysMLClient:
@@ -61,38 +118,55 @@ class SysMLClient:
     def load_requirements(self, model_dir: Optional[str] = None) -> Dict[str, Any]:
         """Loads mission and airframe requirements.
 
-        If the REST API server is available, queries the active project.
-        Otherwise, falls back to parsing local SysML v2 model files.
+        Local SysML files are the numeric source of truth. When the REST API is
+        up, numeric attributes found on the server override those file values.
         """
-        if not self.offline and self.is_server_available():
-            server_reqs = self._fetch_requirements_from_server()
-            if server_reqs:
-                return server_reqs
+        local_reqs = self._load_requirements_from_local_files(model_dir)
+        if self.offline or not self.is_server_available():
+            return local_reqs
 
-        return self._load_requirements_from_local_files(model_dir)
+        server_reqs = self._fetch_requirements_from_server()
+        if not server_reqs:
+            print("[SysML v2 Client] Server has no numeric requirements; using local SysML files.")
+            return local_reqs
+
+        merged = dict(local_reqs)
+        merged.update(server_reqs)
+        return merged
+
+    def _get_json(self, path: str) -> Optional[Any]:
+        """GETs a JSON endpoint and returns None on any HTTP or network error."""
+        try:
+            resp = requests.get(f"{self.base_url}{path}", timeout=5)
+            if resp.status_code != 200:
+                return None
+            return resp.json()
+        except requests.exceptions.RequestException:
+            return None
 
     def _fetch_requirements_from_server(self) -> Optional[Dict[str, Any]]:
-        """Queries requirements from the REST API endpoints."""
+        """Queries requirement scalars from the REST API.
+
+        Tries the project element list, then the latest commit element list.
+        Returns only known numeric keys so a raw element dump cannot replace
+        the pipeline's requirement dictionary.
+        """
         if not self.project_id:
             project = self.get_or_create_project()
             if not project:
                 return None
 
-        try:
-            url = f"{self.base_url}/projects/{self.project_id}/elements"
-            resp = requests.get(url, timeout=5)
-            if resp.status_code == 200:
-                elements = resp.json()
-                reqs: Dict[str, Any] = {}
-                for el in elements:
-                    name = el.get("name", "")
-                    if "Req" in name or "req" in name:
-                        reqs[name] = el
-                if reqs:
-                    return reqs
-        except requests.exceptions.RequestException:
-            pass
-        return None
+        elements = self._get_json(f"/projects/{self.project_id}/elements")
+        if not elements:
+            commits = self._get_json(f"/projects/{self.project_id}/commits") or []
+            if commits:
+                commit_id = commits[-1].get("@id")
+                if commit_id:
+                    elements = self._get_json(
+                        f"/projects/{self.project_id}/commits/{commit_id}/elements"
+                    )
+        scalars = extract_requirement_scalars(elements or [])
+        return scalars or None
 
     def _load_requirements_from_local_files(self, model_dir: Optional[str] = None) -> Dict[str, Any]:
         """Parses local SysML v2 files to extract requirement values."""
@@ -106,16 +180,18 @@ class SysMLClient:
         root_file = os.path.join(model_dir, "root.sysml")
 
         reqs = {
-            "maxStallSpeed": 11.0,      # m/s
-            "minCruiseSpeed": 18.0,     # m/s
-            "minPayloadMass": 1.2,      # kg
-            "maxWingspan": 1800.0,      # mm
-            "maxWingMass": 0.65,        # kg
-            "minFlightDuration": 30.0,  # minutes
-            "totalMass": 2.4,           # kg All-Up Weight
+            "maxStallSpeed": 8.5,       # m/s
+            "minCruiseSpeed": 16.0,     # m/s
+            "minPayloadMass": 0.08,     # kg
+            "maxWingspan": 1100.0,      # mm
+            "maxWingMass": 0.28,        # kg
+            "minFlightDuration": 20.0,  # minutes
+            "baselineSpan": 800.0,      # mm
+            "totalMass": 0.66,          # kg nominal all-up weight
             "airfoilDesignation": "NACA 2412",
-            "airfoilMaxCL": 1.4,
+            "airfoilMaxCL": 1.2,
             "airfoilThickness": 0.12,
+            "targetAspectRatio": 5.0,
         }
 
         # Parse mission_reqs.sysml
@@ -159,6 +235,9 @@ class SysMLClient:
                 m_thick = re.search(r"thicknessRatio\s*=\s*([0-9.]+)", content)
                 if m_thick:
                     reqs["airfoilThickness"] = float(m_thick.group(1))
+                m_base = re.search(r"baselineSpan\s*=\s*([0-9.]+)", content)
+                if m_base:
+                    reqs["baselineSpan"] = float(m_base.group(1))
 
         # Parse root.sysml
         if os.path.isfile(root_file):
@@ -171,22 +250,45 @@ class SysMLClient:
         return reqs
 
     def post_verification_result(self, verification_report: Dict[str, Any]) -> bool:
-        """Posts a verification record to the SysML v2 API server."""
-        if self.offline or not self.is_server_available() or not self.project_id:
+        """Posts a verification record to the SysML v2 API server.
+
+        Tries a verification endpoint first, then a commit whose description
+        carries the verdict JSON. Failure is logged and does not raise.
+        """
+        if self.offline or not self.is_server_available():
             print("[SysML v2 Client] Offline mode: Verification recorded locally.")
             return False
+        if not self.project_id:
+            self.get_or_create_project()
+        if not self.project_id:
+            print("[SysML v2 Client] No project id; verification recorded locally.")
+            return False
 
+        verdict = "Passed" if verification_report.get("overall_pass") else "Failed"
         payload = {
             "@type": "VerificationRecord",
             "name": "Phase1VerificationExecution",
-            "verdict": "Passed" if verification_report.get("overall_pass") else "Failed",
-            "details": verification_report
+            "verdict": verdict,
+            "details": verification_report,
         }
-
         try:
             url = f"{self.base_url}/projects/{self.project_id}/verifications"
             resp = requests.post(url, json=payload, timeout=5)
-            return resp.status_code in (200, 201)
+            if resp.status_code in (200, 201):
+                return True
+            commit_payload = {
+                "@type": "Commit",
+                "description": json.dumps({"verdict": verdict, "report": verification_report}),
+            }
+            commit_url = f"{self.base_url}/projects/{self.project_id}/commits"
+            commit_resp = requests.post(commit_url, json=commit_payload, timeout=5)
+            if commit_resp.status_code in (200, 201):
+                return True
+            print(
+                f"[SysML v2 Client] Verification post was not accepted "
+                f"(verifications {resp.status_code}, commits {commit_resp.status_code})."
+            )
+            return False
         except requests.exceptions.RequestException as err:
             print(f"Warning: Failed to post verification record to SysML v2: {err}")
             return False

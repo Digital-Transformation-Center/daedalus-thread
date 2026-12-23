@@ -1,0 +1,113 @@
+---
+title: "Phase 1 Complete: On-the-Fly 3D-Printable Wings for the HeeWing T1-S"
+description: "Phase 1 closes with an end-to-end open-source pipeline generating stability-solved cranked wings, zero-support continuous-path LW-PLA sections, glue-in servo trays and control horns, calibrated flight performance, and Daedalus Thread Studio."
+date: 2026-12-23
+badge: "Phase 1 Complete"
+badgeVariant: "success"
+tags: ["Phase 1", "HeeWing T1-S", "3D Printable", "Continuous Path", "FreeCAD", "SysML v2", "Studio"]
+sidebar:
+  hidden: true
+---
+
+import { Image } from 'astro:assets';
+import SideBySide from '../../../../components/SideBySide.astro';
+import CadViewer from '../../../../components/CadViewer.astro';
+import imgAssembly from './images/2026-12-16-t1s-wing-assembly-3d.png';
+import imgExploded from './images/2026-12-16-printable-sections-exploded.png';
+import imgDetail from './images/2026-12-16-electronics-root-detail.png';
+import imgProfiles from './images/2026-12-16-three-profiles-comparison.png';
+
+Phase 1 (**DT-1 Icarus**) is complete. Daedalus Thread now runs end-to-end from SysML v2 mission parameters to a **stability-solved, zero-support 3D-printable wing kit** generated on the fly for the **HeeWing T1-S Ranger**, paired with a calibrated pre-flight balance solver and a 6-DOF browser flight simulator.
+
+---
+
+### Anchored T1-S Hardware & Bench Calibration
+
+Earlier in Phase 1, we proved the closed-loop MBSE-to-CAD-to-CFD software link on a conceptual 1400 mm wing. To close Phase 1 on real hardware that can be printed and flown immediately, we anchored the entire pipeline to one COTS airframe and one shared powertrain stack:
+
+* **Airframe & Avionics:** Stock HeeWing T1-S Ranger fuselage, twin FX-1406 motors, ESCs, FX-5g servos, and receiver remain unchanged.
+* **Fixed Flight Battery:** Every Phase 1 wing is sized around the same **Ovonic 4S 1550 mAh 100C LiPo** pack (14.8 V, 22.94 Wh, 184 g).
+* **Bench Calibration:** Physical bench measurement of the initial un-swept `-0.79 deg` 800 mm printed wing established an exact mass and moment baseline (`750 g` AUW, fingertip CG `62 mm` aft of tip leading edge -- `~36%` MAC tail-heavy, which would require `50-85 g` of nose ballast without outboard sweep).
+* **Single-Command Output:** Running `python -m middleware.run_pipeline --offline --export-stl` reads the SysML v2 model, converges aerodynamics and stability, drives headless FreeCAD, slices the wing into printable sections, derives the T1-S root clip, and writes `verification_report.json`, `flight_performance.json`, and `print_guide.json`.
+
+<SideBySide>
+  <div>
+    <Image src={imgAssembly} alt="Synthesized 800 mm Baseline Icarus wing assembly with hinged aileron, glue-in control horn, motor mount, and T1-S root clip" />
+    <p><strong>Assembled Baseline Icarus (800 mm):</strong> Lofted NACA 2412 wing with integrated control surface, removable motor saddle, and derived HeeWing T1-S root clip.</p>
+  </div>
+  <div>
+    <Image src={imgDetail} alt="Translucent X-ray leading-edge 3/4 view showing the 150 mm carbon spar, internal ESC and servo wire channels, root exit cavity, 2-piece motor clamshell, and hinge pin bore" />
+    <p><strong>Internal Structure X-Ray:</strong> Leading-edge view revealing the 150 mm carbon spar, routed ESC and servo wire channels converging at the root cavity, 2-piece motor clamshell, and full hinge pin bore.</p>
+  </div>
+</SideBySide>
+
+---
+
+### Cranked Sweep & Automatic Stability Solver
+
+To eliminate nose ballast across any mission span or aspect ratio while keeping the stock 45 mm straight carbon spar and motor clamshell untouched, Phase 1 introduces a **115 mm cranked outboard sweep kink** driven by `middleware/sizing/stability.py`:
+
+* **40-Step Bisection Solver (`solve_stable_outboard_sweep`):** Automatically solves the outboard leading-edge sweep angle beyond the 115 mm kink (`+14.2 deg` to `+18.9 deg` across the three Phase 1 profiles) so every generated wing naturally balances at `<= 25%` MAC (`>= 14%` static margin) with the 4S pack near the nose stop.
+* **Manual Override Support:** Callers can still specify `--outboard-sweep-deg`, `--sweep-kink-y`, or `--no-auto-sweep`, and the CAD generator automatically clamps excessive sweep so the motor saddle never intersects the 150 mm carbon spar bore.
+
+---
+
+### Zero-Support Continuous-Path CAD & Printable Kit
+
+A parametric wing is only useful if it prints cleanly without support scarring or manual slicer surgery. `cad/components/wing_structure.py`, `cad/components/wing_sections.py`, and `cad/export_printables.py` automate the full manufacturing geometry:
+
+* **Power-Pod Split:** Section 1 (`wing_section_01.stl`) prints in rigid **PLA/PETG** as the inboard structural power pod housing the derived T1-S root clip (`mount_bracket.stl`), 150 mm chamfered carbon spar bore, `3.1 mm` M2 heat-set insert pockets, teardrop alignment peg, and two-piece motor clamshell (`motor_mount_top.stl`, `motor_mount_bottom.stl`).
+* **Continuous-Path Micro-Slit LW-PLA Structure:** Outboard sections (`wing_section_02.stl`, `wing_section_03.stl`) and the aileron (`wing_aileron_01.stl`) embed `0.02 mm` micro-slit internal ribs (45-deg D-box zig-zag + 38 mm parallel main-box shear ribs, `1.6 mm` blunt trailing edge) designed for **1-wall, 0%-infill, zero-support** vertical LW-PLA printing (with `0 mm` slice gap closing radius so adjacent walls fuse cleanly).
+* **Automatic Print-Direction Flip & 45-deg Self-Supporting Geometry:** `WingSectionPlanner` automatically assigns `+y` or `-y` vertical print orientation per section to eliminate overhangs around the square aileron bay, pairs joiner sockets with 45-deg self-supporting roofs, and adds 45-deg conical hinge chamfers (`2.4 mm` pin bore) on the aileron.
+* **Glue-In Servo Tray & Control Horn:** For outboard servos, `cad/components/servo_pocket.py` cuts a 45-deg self-supporting wing bay with an internal root wire passthrough and exports a flat-bottom hard-PLA/PETG `servo_tray.stl` alongside the 4-hole `aileron_horn.stl`.
+* **Smooth OCCT Tessellation, Coupons & Slicer Guide:** All STLs use fine OCCT deflection (`STL_MESH_KWARGS`) instead of coarse meshing. Pre-print tolerance coupons (`cad/build_fit_test.py`) and vertical-print structure coupons (`cad/build_wing_coupon.py`) validate printer clearances before a full build, and every kit ships with an auto-generated `print_guide.json`.
+
+<Image src={imgExploded} alt="Exploded view of the 8 STL parts in the 3D-printable Baseline Icarus half-wing kit" />
+
+---
+
+### Interactive 3D CAD Inspection
+
+Inspect the latest synthesized 800 mm **Baseline Icarus** cranked-sweep wing assembly directly in your browser. Drag to orbit, scroll to zoom, and toggle wireframe mode to inspect the cranked planform, motor clamshell, servo bay, hinge chamfers, and control horn:
+
+<CadViewer
+  modelUrl="/models/t1s_wing_assembly.stl"
+  title="Phase 1 Printable T1-S Wing (Baseline Icarus)"
+  badge="PRINTABLE CAD"
+  height="440px"
+  spanMm={800}
+  chordMm={193.9}
+  massKg={0.259}
+/>
+
+---
+
+### Calibrated Flight Performance & Daedalus Thread Studio
+
+Phase 1 closes the loop from CAD generation to pre-flight setup and interactive flight simulation:
+
+* **Calibrated Equilibrium (`middleware/flight_performance.py`):** Every pipeline run writes `flight_performance.json`, solving trimmed longitudinal equilibrium across the battery rail and reporting exact **Maiden (25% MAC)**, **Optimal Cruise**, and **Aft Limit** strap offsets, fingertip balance marks, trimmed L/D (`9.44 - 9.88`), and elevator trim.
+* **Daedalus Thread Studio (`/daedalus-thread/studio/`):** A unified 3-step monochrome web application running the exact calibrated T1-S physics in the browser:
+  1. **Wing Design:** Live mission sliders, automatic stability sweep, and a 3D T1-S turntable.
+  2. **Pre-Flight Balance:** Interactive battery rail slider with live side-profile, planform, and static margin vs. endurance SVG curves.
+  3. **3D Flight Simulator:** 120 Hz 6-DOF aerodynamics with Chase, FPV, Line-of-Sight (non-linear Hill-curve auto-zoom and visual acuity scaling), and Orbit cameras, controllable via keyboard or **RadioMaster Pocket ELRS** over USB-C HID.
+
+---
+
+### Three Mission Profiles on One Airframe
+
+All three Phase 1 profiles in `configs/phase1_wings.json` share the exact same T1-S electronics and Ovonic 4S 1550 mAh battery. Changing mission requirements regenerates the planform, auto-solved sweep, section count, and printable meshes automatically:
+
+<Image src={imgProfiles} alt="Comparison of the three Phase 1 HeeWing T1-S wing planforms, predicted endurance, stall speed margins, and CAD wing mass" />
+
+| Profile | Span | Aspect Ratio | Auto Sweep | Printable Wing Sections / Side | CAD Wing Cap (`<= 280 g`) | Stall Speed (vs. limit) | Cruise Power | Predicted Endurance (vs. target) | Verification |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| **Compact** (`icarus-compact`) | 730 mm | 4.6 | +18.9 deg | 2 + 1 joiner | 155 g | 8.59 m/s (`<= 10.0`) | 45.6 W | 24.2 min (`>= 15.0`) | **5/5 PASS** |
+| **Baseline** (`icarus-baseline`) | 800 mm | 5.0 | +16.3 deg | 3 + 2 joiners | 259 g (with pod) | 8.27 m/s (`<= 8.5`) | 28.9 W | 38.2 min (`>= 20.0`) | **5/5 PASS** |
+| **Endurance** (`icarus-endurance`) | 1000 mm | 6.0 | +14.2 deg | 4 + 3 joiners | 221 g | 7.52 m/s (`<= 8.0`) | 24.7 W | 44.7 min (`>= 30.0`) | **5/5 PASS** |
+
+---
+
+### What Comes Next
+
+With the Phase 1 open-source digital thread complete and verified across all three wing profiles, explore your own mission configurations in [Daedalus Thread Studio](/daedalus-thread/studio/). Engineering focus now transitions to **Phase 2 (DT-2 Perdix)**: extending parametric synthesis beyond the wing to full custom fuselage, empennage, and catalog-based battery sizing.

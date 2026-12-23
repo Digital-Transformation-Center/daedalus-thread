@@ -1,0 +1,921 @@
+---
+/**
+ * Unified Apple-monochrome Studio shell hosting:
+ *   1. Wing Design (mission parameters -> live 3D turntable)
+ *   2. Pre-Flight Balance (battery strap position & trimmed performance)
+ *   3. 3D Flight Simulator (RadioMaster Pocket ELRS USB HID + keyboard)
+ */
+import type { StudioStep } from '../studio/studioApp';
+
+interface Props {
+  initialStep?: StudioStep;
+}
+
+const { initialStep = 'design' } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Daedalus Thread Studio</title>
+    <link rel="icon" type="image/svg+xml" href="/daedalus-thread/favicon.svg" />
+    <style>
+      :root[data-theme='light'] {
+        --bg: #ffffff;
+        --surface: #f5f5f7;
+        --surface-2: #ebebef;
+        --fg: #1d1d1f;
+        --muted: #6e6e73;
+        --hairline: rgba(0, 0, 0, 0.09);
+        --cta-bg: #000000;
+        --cta-fg: #ffffff;
+        --frost: rgba(255, 255, 255, 0.82);
+        --ok: #16a34a;
+        --warn: #d97706;
+        --danger: #dc2626;
+      }
+
+      :root[data-theme='dark'] {
+        --bg: #000000;
+        --surface: #111113;
+        --surface-2: #1c1c1f;
+        --fg: #f5f5f7;
+        --muted: #86868b;
+        --hairline: rgba(255, 255, 255, 0.13);
+        --cta-bg: #ffffff;
+        --cta-fg: #000000;
+        --frost: rgba(16, 16, 18, 0.82);
+        --ok: #22c55e;
+        --warn: #f59e0b;
+        --danger: #ef4444;
+      }
+
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--fg);
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* Top Navigation Bar */
+      .studio-header {
+        height: 52px;
+        flex-shrink: 0;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        padding: 0 20px;
+        background: var(--frost);
+        border-bottom: 1px solid var(--hairline);
+        backdrop-filter: blur(18px);
+        z-index: 30;
+      }
+
+      .brand-link {
+        color: var(--fg);
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        justify-self: start;
+      }
+
+      .segmented {
+        display: inline-flex;
+        background: var(--surface);
+        padding: 3px;
+        border-radius: 10px;
+        border: 1px solid var(--hairline);
+      }
+
+      .seg-btn {
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        padding: 5px 14px;
+        font-size: 12.5px;
+        font-weight: 500;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease;
+      }
+
+      .seg-btn.active {
+        background: var(--bg);
+        color: var(--fg);
+        font-weight: 600;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+      }
+
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        justify-self: end;
+      }
+
+      .nav-pill {
+        padding: 5px 11px;
+        border-radius: 8px;
+        border: 1px solid var(--hairline);
+        background: var(--bg);
+        color: var(--fg);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .nav-pill.connected {
+        border-color: var(--ok);
+        color: var(--ok);
+      }
+
+      /* Step Panels */
+      .studio-body {
+        flex: 1;
+        position: relative;
+        overflow: hidden;
+      }
+
+      .step-panel {
+        position: absolute;
+        inset: 0;
+        display: none;
+      }
+
+      .step-panel.active {
+        display: flex;
+      }
+
+      /* Left Control Rail (Steps 1 & 2) */
+      .rail {
+        width: 340px;
+        flex-shrink: 0;
+        background: var(--bg);
+        border-right: 1px solid var(--hairline);
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        overflow-y: auto;
+      }
+
+      .rail-title {
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.025em;
+      }
+
+      .rail-sub {
+        font-size: 12.5px;
+        color: var(--muted);
+        line-height: 1.4;
+        margin-top: 3px;
+      }
+
+      .preset-pills {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+      }
+
+      .pill-btn {
+        padding: 7px 6px;
+        border-radius: 8px;
+        border: 1px solid var(--hairline);
+        background: var(--surface);
+        color: var(--fg);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        text-align: center;
+      }
+
+      .pill-btn.active {
+        background: var(--cta-bg);
+        color: var(--cta-fg);
+        border-color: var(--cta-bg);
+      }
+
+      .section-label {
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        padding-bottom: 6px;
+        border-bottom: 1px solid var(--hairline);
+      }
+
+      .slider-group {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .slider-item {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .slider-head {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12.5px;
+      }
+
+      .slider-head span:first-child { color: var(--fg); font-weight: 500; }
+      .slider-head span:last-child {
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      input[type='range'] {
+        width: 100%;
+        height: 4px;
+        accent-color: var(--fg);
+        cursor: pointer;
+      }
+
+      details summary {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--muted);
+        cursor: pointer;
+        list-style: none;
+        padding: 6px 0;
+        border-top: 1px solid var(--hairline);
+      }
+
+      .req-row {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .req-pill {
+        font-size: 11.5px;
+        font-weight: 500;
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .req-pill.ok { color: var(--ok); }
+      .req-pill.fail { color: var(--danger); }
+
+      .cta-primary {
+        width: 100%;
+        padding: 11px 16px;
+        border-radius: 8px;
+        border: none;
+        background: var(--cta-bg);
+        color: var(--cta-fg);
+        font-size: 13.5px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        cursor: pointer;
+      }
+
+      .cta-secondary {
+        width: 100%;
+        padding: 9px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--hairline);
+        background: transparent;
+        color: var(--fg);
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      /* Step 1 Viewport */
+      .stage {
+        flex: 1;
+        position: relative;
+        background: var(--surface);
+        overflow: hidden;
+      }
+
+      #design-canvas-mount,
+      #sim-canvas-mount {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      .floating-readout {
+        position: absolute;
+        bottom: 20px;
+        left: 20px;
+        right: 20px;
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 16px;
+        padding: 14px 20px;
+        background: var(--frost);
+        border: 1px solid var(--hairline);
+        border-radius: 10px;
+        backdrop-filter: blur(18px);
+        pointer-events: none;
+      }
+
+      .stat-item .k {
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .stat-item .v {
+        font-size: 15px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        margin-top: 2px;
+      }
+
+      /* Step 2 Canvas */
+      .preflight-canvas {
+        flex: 1;
+        background: var(--bg);
+        padding: 24px 28px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+      }
+
+      .svg-panel {
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--hairline);
+      }
+
+      .svg-two-col {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 24px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--hairline);
+      }
+
+      svg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+
+      .spec-table {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 18px 12px;
+      }
+
+      .spec-cell .k {
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .spec-cell .v {
+        font-size: 15px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        margin-top: 3px;
+      }
+
+      .status-dot-badge {
+        font-size: 12px;
+        font-weight: 600;
+        padding: 3px 9px;
+        border-radius: 6px;
+        background: var(--surface);
+      }
+      .status-dot-badge.ok { color: var(--ok); }
+      .status-dot-badge.warn { color: var(--warn); }
+      .status-dot-badge.danger { color: var(--danger); }
+
+      .callout-box {
+        padding: 12px 14px;
+        background: var(--surface);
+        border-radius: 8px;
+        font-size: 12.5px;
+        line-height: 1.45;
+        color: var(--fg);
+      }
+
+      /* Step 3 Flight HUD */
+      .flight-top-bar {
+        position: absolute;
+        top: 16px;
+        left: 16px;
+        right: 16px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        pointer-events: none;
+        z-index: 15;
+      }
+
+      .flight-top-bar > * { pointer-events: auto; }
+
+      .flight-group {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        background: var(--frost);
+        border: 1px solid var(--hairline);
+        border-radius: 9px;
+        padding: 4px;
+        backdrop-filter: blur(18px);
+      }
+
+      .hud-btn {
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 500;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .hud-btn.active, .hud-btn:hover {
+        background: var(--bg);
+        color: var(--fg);
+      }
+
+      .flight-bottom {
+        position: absolute;
+        bottom: 18px;
+        left: 18px;
+        right: 18px;
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        pointer-events: none;
+        z-index: 15;
+      }
+
+      .telemetry-bar {
+        display: flex;
+        gap: 20px;
+        padding: 10px 18px;
+        background: var(--frost);
+        border: 1px solid var(--hairline);
+        border-radius: 10px;
+        backdrop-filter: blur(18px);
+      }
+
+      .horizon-box {
+        width: 68px;
+        height: 68px;
+        border-radius: 50%;
+        border: 1px solid var(--hairline);
+        overflow: hidden;
+        position: relative;
+        background: var(--surface);
+      }
+
+      .horizon-inner {
+        position: absolute;
+        left: -36px;
+        right: -36px;
+        top: 50%;
+        height: 110px;
+        background: var(--fg);
+        opacity: 0.22;
+        border-top: 1.5px solid var(--fg);
+        transform-origin: center top;
+      }
+
+      .horizon-reticle {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 22px;
+        height: 1.5px;
+        background: var(--fg);
+        transform: translate(-50%, -50%);
+      }
+
+      .flight-warning {
+        position: absolute;
+        top: 66px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 5px 14px;
+        border-radius: 8px;
+        background: var(--danger);
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 600;
+        display: none;
+        z-index: 20;
+      }
+
+      .popover, .radio-drawer {
+        position: absolute;
+        top: 60px;
+        right: 16px;
+        width: 310px;
+        background: var(--frost);
+        border: 1px solid var(--hairline);
+        border-radius: 10px;
+        padding: 14px;
+        backdrop-filter: blur(20px);
+        display: none;
+        flex-direction: column;
+        gap: 10px;
+        z-index: 25;
+        font-size: 12.5px;
+      }
+
+      .popover.open, .radio-drawer.open { display: flex; }
+
+      .map-row {
+        display: grid;
+        grid-template-columns: 58px 1fr 44px 82px;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+      }
+
+      select {
+        padding: 4px 6px;
+        border-radius: 6px;
+        border: 1px solid var(--hairline);
+        background: var(--bg);
+        color: var(--fg);
+        font-size: 12px;
+      }
+
+      .raw-axis-row {
+        display: grid;
+        grid-template-columns: 36px 1fr 38px;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .raw-bar-bg {
+        height: 4px;
+        background: var(--surface-2);
+        border-radius: 2px;
+        overflow: hidden;
+      }
+
+      .raw-bar-fill {
+        height: 100%;
+        width: 50%;
+        background: var(--fg);
+      }
+
+      @media (max-width: 920px) {
+        body { height: auto; min-height: 100vh; overflow-y: auto; }
+        .studio-body { overflow: visible; }
+        .step-panel.active { flex-direction: column; position: relative; }
+        .rail { width: 100%; border-right: none; border-bottom: 1px solid var(--hairline); padding: 16px 14px; }
+        .stage { height: auto; min-height: 0; display: flex; flex-direction: column; }
+        #design-canvas-mount { height: 300px; min-height: 280px; }
+        .floating-readout {
+          position: static;
+          border-radius: 0;
+          border-left: none;
+          border-right: none;
+          border-bottom: none;
+          padding: 12px 14px;
+          display: grid;
+          grid-template-columns: repeat(2, 1fr);
+          gap: 10px;
+          backdrop-filter: none;
+        }
+        .preflight-canvas { padding: 16px 14px; }
+        .svg-two-col { grid-template-columns: 1fr; }
+        .spec-table { grid-template-columns: repeat(2, 1fr); }
+
+        [data-step-panel='flight'].active {
+          height: calc(100dvh - 104px);
+          min-height: 480px;
+        }
+        #sim-canvas-mount {
+          width: 100%;
+          height: 100%;
+          min-height: 480px;
+        }
+        .flight-top-bar { top: 10px; left: 10px; right: 10px; gap: 6px; }
+        .flight-group { flex-wrap: wrap; }
+        .flight-bottom { left: 10px; right: 10px; bottom: 12px; gap: 8px; }
+        .telemetry-bar {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 6px 10px;
+          padding: 8px 10px;
+        }
+        .horizon-box { width: 50px; height: 50px; flex-shrink: 0; }
+        .popover, .radio-drawer {
+          width: min(310px, calc(100vw - 24px));
+          right: 12px;
+          max-height: 70vh;
+          overflow-y: auto;
+        }
+      }
+
+      @media (max-width: 720px) {
+        .studio-header {
+          height: auto;
+          padding: 10px 12px;
+          gap: 8px;
+          grid-template-columns: 1fr auto;
+        }
+        .segmented {
+          order: 3;
+          grid-column: 1 / -1;
+          width: 100%;
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .seg-btn { padding: 6px 6px; font-size: 12px; }
+      }
+
+      @media (max-width: 560px) {
+        #flight-plane-pill { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="studio-header">
+      <a href="/daedalus-thread/" class="brand-link">Daedalus Thread</a>
+
+      <nav class="segmented" aria-label="Workflow steps">
+        <button type="button" class="seg-btn" data-step-btn="design">1. Design</button>
+        <button type="button" class="seg-btn" data-step-btn="preflight">2. Pre-Flight</button>
+        <button type="button" class="seg-btn" data-step-btn="flight">3. Flight</button>
+      </nav>
+
+      <div class="header-right">
+        <span id="radio-pill" class="nav-pill" style="display: none;">Keyboard</span>
+        <button id="btn-radio-setup" type="button" class="nav-pill" style="display: none;">Radio</button>
+        <button id="btn-theme" type="button" class="nav-pill">Dark</button>
+      </div>
+    </header>
+
+    <div class="studio-body">
+      <!-- STEP 1: MISSION CONFIGURATOR -->
+      <section class="step-panel" data-step-panel="design">
+        <aside class="rail">
+          <div>
+            <h1 class="rail-title">Wing Design</h1>
+            <p class="rail-sub">Size a printable NACA 2412 wing for the HeeWing T1-S Ranger from mission requirements.</p>
+          </div>
+
+          <div class="preset-pills">
+            <button type="button" class="pill-btn active" data-mission-preset="baseline">Baseline</button>
+            <button type="button" class="pill-btn" data-mission-preset="compact">Compact</button>
+            <button type="button" class="pill-btn" data-mission-preset="endurance">Endurance</button>
+          </div>
+
+          <div class="section-label">Mission Requirements</div>
+          <div class="slider-group">
+            <div class="slider-item">
+              <div class="slider-head"><span>Cruise Speed</span><span id="val-cruise">16.0 m/s</span></div>
+              <input id="sl-cruise" type="range" min="11" max="25" step="0.5" value="16" />
+            </div>
+            <div class="slider-item">
+              <div class="slider-head"><span>Stall Limit</span><span id="val-stall">8.5 m/s</span></div>
+              <input id="sl-stall" type="range" min="7" max="11.5" step="0.5" value="8.5" />
+            </div>
+            <div class="slider-item">
+              <div class="slider-head"><span>Payload Mass</span><span id="val-payload">80 g</span></div>
+              <input id="sl-payload" type="range" min="20" max="200" step="5" value="80" />
+            </div>
+            <div class="slider-item">
+              <div class="slider-head"><span>Target Wingspan</span><span id="val-span">800 mm</span></div>
+              <input id="sl-span" type="range" min="650" max="1100" step="10" value="800" />
+            </div>
+            <div class="slider-item">
+              <div class="slider-head"><span>Duration Target</span><span id="val-duration">20 min</span></div>
+              <input id="sl-duration" type="range" min="10" max="45" step="1" value="20" />
+            </div>
+          </div>
+
+          <details>
+            <summary>Planform Geometry</summary>
+            <div class="slider-group" style="margin-top: 10px;">
+              <label style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer;">
+                <input id="chk-auto-planform" type="checkbox" checked /> Auto-Size Planform from Mission
+              </label>
+              <div class="slider-item">
+                <div class="slider-head"><span>Aspect Ratio</span><span id="val-ar">5.0 (Auto)</span></div>
+                <input id="sl-ar" type="range" min="3.2" max="8.0" step="0.1" value="5.0" />
+              </div>
+              <label style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer;">
+                <input id="chk-cranked" type="checkbox" checked /> Cranked Outboard Sweep (115 mm)
+              </label>
+              <label style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer;">
+                <input id="chk-auto-sweep" type="checkbox" checked /> Auto-Sweep for Stability
+              </label>
+              <div class="slider-item">
+                <div class="slider-head"><span>Outboard Sweep</span><span id="val-sweep">16.3 deg (Auto)</span></div>
+                <input id="sl-sweep" type="range" min="-2" max="26" step="0.1" value="16.3" />
+              </div>
+              <div class="slider-item">
+                <div class="slider-head"><span>Dihedral</span><span id="val-dihedral">2.0 deg</span></div>
+                <input id="sl-dihedral" type="range" min="0" max="5" step="0.5" value="2.0" />
+              </div>
+            </div>
+          </details>
+
+          <div class="req-row">
+            <span id="req-stall" class="req-pill ok">Stall 8.3 m/s</span>
+            <span id="req-mass" class="req-pill ok">Wing 170 g</span>
+            <span id="req-dur" class="req-pill ok">Dur 38 min</span>
+            <span id="req-stability" class="req-pill ok">SM +15.5% · 16.3°</span>
+          </div>
+
+          <button id="btn-to-preflight" type="button" class="cta-primary">Continue to Pre-Flight</button>
+        </aside>
+
+        <div class="stage">
+          <div id="design-canvas-mount"></div>
+          <div class="floating-readout">
+            <div class="stat-item"><div class="k">Wingspan</div><div id="des-span" class="v">800 mm</div></div>
+            <div class="stat-item"><div class="k">Root / Tip Chord</div><div id="des-chords" class="v">193.9 / 126.1 mm</div></div>
+            <div class="stat-item"><div class="k">Wing Area</div><div id="des-area" class="v">0.128 m²</div></div>
+            <div class="stat-item"><div class="k">Printed Wing</div><div id="des-wmass" class="v">196 g</div></div>
+            <div class="stat-item"><div class="k">Estimated AUW</div><div id="des-auw" class="v">750 g</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 2: PRE-FLIGHT BALANCE & PERFORMANCE -->
+      <section class="step-panel" data-step-panel="preflight">
+        <aside class="rail">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+            <div>
+              <h1 class="rail-title">Pre-Flight</h1>
+              <p class="rail-sub">Position the 4S 1550 mAh battery and verify static stability.</p>
+            </div>
+            <span id="pf-verdict-badge" class="status-dot-badge ok">Optimal</span>
+          </div>
+
+          <div id="pf-strap-note" class="callout-box"></div>
+
+          <div class="section-label">Battery Placement</div>
+          <div class="slider-group">
+            <div class="slider-item">
+              <div class="slider-head"><span>Aft of Nose Stop</span><span id="val-batt-slide">+2.9 mm</span></div>
+              <input id="sl-batt-slide" type="range" min="0" max="140" step="0.5" value="2.9" />
+            </div>
+            <div class="preset-pills">
+              <button id="btn-snap-maiden" type="button" class="pill-btn">Maiden</button>
+              <button id="btn-snap-optimal" type="button" class="pill-btn">Cruise</button>
+              <button id="btn-snap-nose" type="button" class="pill-btn">Nose 0</button>
+            </div>
+            <div class="slider-item">
+              <div class="slider-head"><span>Nose Ballast</span><span id="val-perf-ballast">0 g</span></div>
+              <input id="sl-perf-ballast" type="range" min="0" max="100" step="5" value="0" />
+            </div>
+          </div>
+
+          <div class="section-label">Balance Check Mark</div>
+          <div id="pf-finger" style="font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums;">--</div>
+
+          <div style="margin-top: auto; display: flex; flex-direction: column; gap: 8px;">
+            <button id="btn-to-flight" type="button" class="cta-primary">Fly This Plane in 3D</button>
+            <button id="btn-back-design" type="button" class="cta-secondary">Back to Wing Design</button>
+          </div>
+        </aside>
+
+        <div class="preflight-canvas">
+          <div class="svg-panel"><svg id="svg-side-profile" viewBox="0 0 680 144"></svg></div>
+          <div class="svg-two-col">
+            <svg id="svg-planform" viewBox="0 0 580 165"></svg>
+            <svg id="svg-perf-curves" viewBox="0 0 540 165"></svg>
+          </div>
+
+          <div class="spec-table">
+            <div class="spec-cell"><div class="k">Total AUW</div><div id="pf-auw" class="v">--</div></div>
+            <div class="spec-cell"><div class="k">Wing Loading</div><div id="pf-loading" class="v">--</div></div>
+            <div class="spec-cell"><div class="k">CG (% MAC)</div><div id="pf-cg" class="v">--</div></div>
+            <div class="spec-cell"><div class="k">Static Margin</div><div id="pf-sm" class="v">--</div></div>
+            <div class="spec-cell"><div class="k">Trimmed Stall</div><div id="pf-stall" class="v">--</div></div>
+            <div class="spec-cell"><div class="k">Best Cruise</div><div id="pf-cruise" class="v">--</div></div>
+            <div class="spec-cell"><div class="k">Trimmed L/D</div><div id="pf-ld" class="v">--</div></div>
+            <div class="spec-cell"><div class="k">Endurance / Range</div><div id="pf-endur" class="v">--</div></div>
+            <div class="spec-cell"><div class="k">Climb / TWR</div><div id="pf-climb" class="v">--</div></div>
+            <div class="spec-cell"><div class="k">Elevator Trim</div><div id="pf-trim" class="v">--</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 3: 3D FLIGHT SIMULATOR -->
+      <section class="step-panel" data-step-panel="flight">
+        <div id="sim-canvas-mount"></div>
+
+        <div class="flight-top-bar">
+          <div class="flight-group">
+            <button type="button" class="hud-btn active" data-cam="chase">Chase</button>
+            <button type="button" class="hud-btn" data-cam="fpv">FPV</button>
+            <button type="button" class="hud-btn" data-cam="los">LOS</button>
+            <button type="button" class="hud-btn" data-cam="orbit">Orbit</button>
+          </div>
+
+          <div class="flight-group">
+            <span id="flight-plane-pill" style="padding: 0 8px; font-size: 12px; color: var(--muted);">800 mm · 750 g</span>
+            <button id="btn-launch" type="button" class="hud-btn">Launch</button>
+            <button id="btn-cruise" type="button" class="hud-btn">Cruise</button>
+            <button id="btn-pause" type="button" class="hud-btn">Pause</button>
+            <button id="btn-flight-opts" type="button" class="hud-btn">Options</button>
+          </div>
+        </div>
+
+        <div id="flight-warning" class="flight-warning">STALL</div>
+
+        <div id="flight-opts-pop" class="popover">
+          <div class="slider-item">
+            <div class="slider-head"><span>Field Wind</span><span id="val-wind">2.0 m/s</span></div>
+            <input id="sl-wind" type="range" min="0" max="8" step="0.5" value="2.0" />
+          </div>
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input id="chk-vectors" type="checkbox" /> 3D Lift / Drag / Thrust Vectors
+          </label>
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input id="chk-trails" type="checkbox" checked /> Wingtip Trails
+          </label>
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input id="chk-yaw-assist" type="checkbox" checked /> Turn Yaw Coordination
+          </label>
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input id="chk-los-optics" type="checkbox" checked /> LOS Auto-Zoom & Visual Acuity
+          </label>
+          <div style="font-size: 11.5px; color: var(--muted); line-height: 1.4;">
+            Keyboard: W/S Pitch · A/D Roll · Q/E Yaw · Shift/Ctrl Throttle · Space Launch · C Camera · Wheel LOS Zoom Trim
+          </div>
+        </div>
+
+        <div id="radio-drawer" class="radio-drawer">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <strong>RadioMaster Pocket ELRS</strong>
+            <button id="btn-radio-close" type="button" class="nav-pill">Close</button>
+          </div>
+          <p style="font-size: 11.5px; color: var(--muted); line-height: 1.4;">
+            Plug into the top USB-C port and select <strong>USB Joystick (HID)</strong> on EdgeTX.
+          </p>
+          <select id="radio-preset-select">
+            <option value="edgetx-aetr">EdgeTX AETR (Default)</option>
+            <option value="edgetx-taer">EdgeTX TAER</option>
+            <option value="gamepad-mode2">Standard Gamepad Mode 2</option>
+          </select>
+          <div class="map-row"><span>Aileron</span><select id="map-axis-aileron"><option value="0">Ax 0</option><option value="1">Ax 1</option><option value="2">Ax 2</option><option value="3">Ax 3</option><option value="4">Ax 4</option><option value="5">Ax 5</option></select><label><input id="map-inv-aileron" type="checkbox" /> Inv</label><button id="btn-detect-aileron" type="button" class="nav-pill">Detect</button></div>
+          <div class="map-row"><span>Elevator</span><select id="map-axis-elevator"><option value="0">Ax 0</option><option value="1">Ax 1</option><option value="2">Ax 2</option><option value="3">Ax 3</option><option value="4">Ax 4</option><option value="5">Ax 5</option></select><label><input id="map-inv-elevator" type="checkbox" checked /> Inv</label><button id="btn-detect-elevator" type="button" class="nav-pill">Detect</button></div>
+          <div class="map-row"><span>Throttle</span><select id="map-axis-throttle"><option value="0">Ax 0</option><option value="1">Ax 1</option><option value="2">Ax 2</option><option value="3">Ax 3</option><option value="4">Ax 4</option><option value="5">Ax 5</option></select><label><input id="map-inv-throttle" type="checkbox" /> Inv</label><button id="btn-detect-throttle" type="button" class="nav-pill">Detect</button></div>
+          <div class="map-row"><span>Yaw</span><select id="map-axis-rudder"><option value="0">Ax 0</option><option value="1">Ax 1</option><option value="2">Ax 2</option><option value="3">Ax 3</option><option value="4">Ax 4</option><option value="5">Ax 5</option></select><label><input id="map-inv-rudder" type="checkbox" /> Inv</label><button id="btn-detect-rudder" type="button" class="nav-pill">Detect</button></div>
+          <div class="slider-item"><div class="slider-head"><span>Expo</span><span id="val-expo">20%</span></div><input id="sl-expo" type="range" min="0" max="0.6" step="0.05" value="0.2" /></div>
+          <div class="slider-item"><div class="slider-head"><span>Deadzone</span><span id="val-deadzone">3%</span></div><input id="sl-deadzone" type="range" min="0" max="0.15" step="0.01" value="0.03" /></div>
+          <div class="raw-axis-row"><span>AX 0</span><div class="raw-bar-bg"><div id="raw-bar-0" class="raw-bar-fill"></div></div><span id="raw-val-0">--</span></div>
+          <div class="raw-axis-row"><span>AX 1</span><div class="raw-bar-bg"><div id="raw-bar-1" class="raw-bar-fill"></div></div><span id="raw-val-1">--</span></div>
+          <div class="raw-axis-row"><span>AX 2</span><div class="raw-bar-bg"><div id="raw-bar-2" class="raw-bar-fill"></div></div><span id="raw-val-2">--</span></div>
+          <div class="raw-axis-row"><span>AX 3</span><div class="raw-bar-bg"><div id="raw-bar-3" class="raw-bar-fill"></div></div><span id="raw-val-3">--</span></div>
+          <div class="raw-axis-row"><span>AX 4</span><div class="raw-bar-bg"><div id="raw-bar-4" class="raw-bar-fill"></div></div><span id="raw-val-4">--</span></div>
+          <div class="raw-axis-row"><span>AX 5</span><div class="raw-bar-bg"><div id="raw-bar-5" class="raw-bar-fill"></div></div><span id="raw-val-5">--</span></div>
+        </div>
+
+        <div class="flight-bottom">
+          <div class="telemetry-bar">
+            <div class="stat-item"><div class="k">Airspeed</div><div id="hud-ias" class="v">16.0 m/s</div></div>
+            <div class="stat-item"><div class="k">Altitude</div><div id="hud-alt" class="v">35.0 m</div></div>
+            <div class="stat-item"><div class="k">Throttle</div><div id="hud-thr" class="v">45%</div></div>
+            <div class="stat-item"><div class="k">AoA</div><div id="hud-aoa" class="v">2.0°</div></div>
+            <div class="stat-item"><div class="k">L/D</div><div id="hud-ld" class="v">9.1</div></div>
+            <div class="stat-item"><div class="k">Power</div><div id="hud-pwr" class="v">28 W</div></div>
+          </div>
+
+          <div class="horizon-box" title="Artificial Horizon">
+            <div id="horizon-inner" class="horizon-inner"></div>
+            <div class="horizon-reticle"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script is:inline define:vars={{ initialStep }}>
+      window.__DAEDALUS_INITIAL_STEP = initialStep;
+    </script>
+    <script>
+      import { StudioApp, type StudioStep } from '../studio/studioApp';
+      const step = ((window as unknown as { __DAEDALUS_INITIAL_STEP?: StudioStep }).__DAEDALUS_INITIAL_STEP) ?? 'design';
+      new StudioApp(step);
+    </script>
+  </body>
+</html>

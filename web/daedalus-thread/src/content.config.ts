@@ -10,6 +10,7 @@ export const collections = {
 				date: z.coerce.date().optional(),
 				badge: z.string().optional(),
 				badgeVariant: z.enum(['note', 'tip', 'success', 'caution', 'danger']).optional(),
+				tags: z.array(z.string()).optional(),
 				ignore: z.boolean().optional(),
 			}),
 		}),

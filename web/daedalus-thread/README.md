@@ -1,49 +1,29 @@
-# Starlight Starter Kit: Basics
+# Daedalus Thread Documentation Site
 
-[![Built with Starlight](https://astro.badg.es/v2/built-with-starlight/tiny.svg)](https://starlight.astro.build)
+Astro + Starlight documentation and progress site for the [Daedalus Thread](https://github.com/Digital-Transformation-Center/daedalus-thread) project.
 
-```
-npm create astro@latest -- --template starlight
-```
+## Local Development
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
+Run commands from `web/daedalus-thread/`:
 
-## 🚀 Project Structure
-
-Inside of your Astro + Starlight project, you'll see the following folders and files:
-
-```
-.
-├── public/
-├── src/
-│   ├── assets/
-│   ├── content/
-│   │   └── docs/
-│   └── content.config.ts
-├── astro.config.mjs
-├── package.json
-└── tsconfig.json
+```powershell
+npm ci
+npm run dev
 ```
 
-Starlight looks for `.md` or `.mdx` files in the `src/content/docs/` directory. Each file is exposed as a route based on its file name.
+The dev server serves the site at `http://localhost:4321/daedalus-thread/`.
 
-Images can be added to `src/assets/` and embedded in Markdown with a relative link.
+## Build and Preview
 
-Static assets, like favicons, can be placed in the `public/` directory.
+```powershell
+npm run build
+npm run preview
+```
 
-## 🧞 Commands
+Production builds deploy automatically to GitHub Pages via `.github/workflows/deploy.yml` on pushes to `main`.
 
-All commands are run from the root of the project, from a terminal:
+## Structure
 
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `npm install`             | Installs dependencies                            |
-| `npm run dev`             | Starts local dev server at `localhost:4321`      |
-| `npm run build`           | Build your production site to `./dist/`          |
-| `npm run preview`         | Preview your build locally, before deploying     |
-| `npm run astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `npm run astro -- --help` | Get help using the Astro CLI                     |
-
-## 👀 Want to learn more?
-
-Check out [Starlight’s docs](https://starlight.astro.build/), read [the Astro documentation](https://docs.astro.build), or jump into the [Astro Discord server](https://astro.build/chat).
+- `src/content/docs/` - Documentation pages and chronological project updates (`updates/entries/`)
+- `src/components/` - Interactive Astro components (3D `CadViewer`, `Hero`, `UpdateFeed`, `PhaseRail`, `SideBySide`)
+- `public/models/` - Static STL meshes loaded by the interactive 3D CAD viewer

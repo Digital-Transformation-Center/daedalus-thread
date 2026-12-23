@@ -1,0 +1,52 @@
+{
+  "platform": "HeeWing T1-S Ranger",
+  "battery": {
+    "name": "Ovonic 4S 1550mAh 100C",
+    "voltage_v": 14.8,
+    "capacity_mah": 1550,
+    "energy_wh": 22.94,
+    "mass_kg": 0.184
+  },
+  "notes": "Electronics and this battery stay the same on every Phase 1 wing. Only the wing planform changes.",
+  "wings": [
+    {
+      "id": "icarus-baseline",
+      "name": "Wing A - Baseline Icarus",
+      "cruise_speed_mps": 16.0,
+      "stall_speed_mps": 8.5,
+      "payload_mass_kg": 0.08,
+      "span_limit_mm": 1100.0,
+      "target_span_mm": 800.0,
+      "duration_min": 20.0,
+      "aspect_ratio": 5.0,
+      "sweep_kink_y_mm": 115.0,
+      "outboard_sweep_deg": null
+    },
+    {
+      "id": "icarus-compact",
+      "name": "Wing B - High-Speed Compact",
+      "cruise_speed_mps": 22.0,
+      "stall_speed_mps": 10.0,
+      "payload_mass_kg": 0.08,
+      "span_limit_mm": 1100.0,
+      "target_span_mm": 730.0,
+      "duration_min": 15.0,
+      "aspect_ratio": 4.6,
+      "sweep_kink_y_mm": 115.0,
+      "outboard_sweep_deg": null
+    },
+    {
+      "id": "icarus-endurance",
+      "name": "Wing C - Endurance",
+      "cruise_speed_mps": 13.0,
+      "stall_speed_mps": 8.0,
+      "payload_mass_kg": 0.08,
+      "span_limit_mm": 1100.0,
+      "target_span_mm": 1000.0,
+      "duration_min": 30.0,
+      "aspect_ratio": 6.0,
+      "sweep_kink_y_mm": 115.0,
+      "outboard_sweep_deg": null
+    }
+  ]
+}

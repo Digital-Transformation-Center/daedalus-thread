@@ -1,0 +1,299 @@
+---
+/**
+ * MissionCompareCard.astro
+ * Interactive mission explorer on the front page written for a general audience.
+ */
+---
+
+<section class="dt-mc-card not-content" id="dt-mission-compare" data-airframe-stage="5">
+  <div class="dt-mc-header">
+    <div>
+      <h3 class="dt-mc-title">Try Designing a Wing</h3>
+      <p class="dt-mc-sub">
+        Choose a mission style or drag the sliders to watch the wing reshape itself in real time.
+      </p>
+    </div>
+
+    <div class="dt-mc-segmented" role="tablist" aria-label="Mission Styles">
+      <button type="button" class="dt-mc-seg-btn" data-mc-preset="compact">Fast &amp; Compact</button>
+      <button type="button" class="dt-mc-seg-btn active" data-mc-preset="baseline">Everyday Baseline</button>
+      <button type="button" class="dt-mc-seg-btn" data-mc-preset="endurance">Long Endurance</button>
+    </div>
+  </div>
+
+  <div class="dt-mc-body">
+    <div class="dt-mc-planform-col">
+      <svg id="mc-svg-planform" viewBox="0 0 580 165" aria-label="Live wing shape and balance zone"></svg>
+      <div class="dt-mc-sliders">
+        <label class="dt-mc-slider-item">
+          <span class="dt-mc-slider-head">
+            <span>Cargo / Camera Weight</span>
+            <span id="mc-val-payload">80 g</span>
+          </span>
+          <input id="mc-sl-payload" type="range" min="20" max="180" step="5" value="80" />
+        </label>
+        <label class="dt-mc-slider-item">
+          <span class="dt-mc-slider-head">
+            <span>Flight Speed</span>
+            <span id="mc-val-cruise">16.0 m/s (36 mph)</span>
+          </span>
+          <input id="mc-sl-cruise" type="range" min="11" max="24" step="0.5" value="16" />
+        </label>
+      </div>
+    </div>
+
+    <div class="dt-mc-stats-col">
+      <div class="dt-mc-stats-grid">
+        <div class="dt-mc-stat"><span class="k">Wingspan</span><span id="mc-stat-span" class="v">800 mm</span></div>
+        <div class="dt-mc-stat"><span class="k">Wing Depth</span><span id="mc-stat-chords" class="v">193.9 / 126.1 mm</span></div>
+        <div class="dt-mc-stat"><span class="k">Wing Sweep</span><span id="mc-stat-sweep" class="v">+16.3 deg</span></div>
+        <div class="dt-mc-stat"><span class="k">Flight Stability</span><span id="mc-stat-sm" class="v">Optimal (+15.5%)</span></div>
+        <div class="dt-mc-stat"><span class="k">Landing Speed</span><span id="mc-stat-stall" class="v">8.9 m/s (20 mph)</span></div>
+        <div class="dt-mc-stat"><span class="k">Flight Time</span><span id="mc-stat-endur" class="v">43.9 min</span></div>
+        <div class="dt-mc-stat"><span class="k">Battery Position</span><span id="mc-stat-strap" class="v">+2.9 mm aft of stop</span></div>
+        <div class="dt-mc-stat"><span class="k">Design Check</span><span id="mc-stat-verdict" class="v">Ready to Fly</span></div>
+      </div>
+
+      <button id="mc-open-studio" type="button" class="dt-mc-cta">
+        Open This Wing in Studio -&gt;
+      </button>
+    </div>
+  </div>
+</section>
+
+<script>
+  import { initMissionCompare } from './missionCompare';
+
+  function mountMissionCompare() {
+    const root = document.getElementById('dt-mission-compare');
+    if (!root || root.dataset.initialized === 'true') return;
+    root.dataset.initialized = 'true';
+    initMissionCompare(root);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mountMissionCompare);
+  } else {
+    mountMissionCompare();
+  }
+  document.addEventListener('astro:page-load', mountMissionCompare);
+</script>
+
+<style>
+  .dt-mc-card {
+    --bg: var(--dt-bg);
+    --surface: var(--dt-surface);
+    --surface-2: var(--dt-surface-2);
+    --fg: var(--dt-fg);
+    --muted: var(--dt-muted);
+    --hairline: var(--dt-hairline);
+    --ok: var(--dt-ok);
+    --warn: var(--dt-warn);
+    --danger: var(--dt-danger);
+
+    margin: 2rem 0 2.5rem;
+    padding: 1.4rem;
+    border-radius: 16px;
+    background: var(--dt-frost-card);
+    border: 1px solid var(--dt-hairline);
+    box-shadow: var(--dt-frost-shadow);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+  }
+
+  .dt-mc-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--dt-hairline);
+  }
+
+  .dt-mc-title {
+    margin: 0;
+    font-size: 1.2rem;
+    font-weight: 600;
+    color: var(--dt-fg);
+  }
+
+  .dt-mc-sub {
+    margin: 0.25rem 0 0;
+    font-size: 0.88rem;
+    color: var(--dt-muted);
+  }
+
+  .dt-mc-segmented {
+    display: inline-flex;
+    background: var(--dt-bg);
+    padding: 3px;
+    border-radius: 9px;
+    border: 1px solid var(--dt-hairline);
+    gap: 2px;
+  }
+
+  .dt-mc-seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--dt-muted);
+    padding: 0.38rem 0.8rem;
+    font-size: 0.78rem;
+    font-weight: 500;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .dt-mc-seg-btn.active {
+    background: var(--dt-cta-bg);
+    color: var(--dt-cta-fg);
+    font-weight: 600;
+  }
+
+  .dt-mc-body {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+    margin-top: 1.2rem;
+  }
+
+  @media (min-width: 56rem) {
+    .dt-mc-body {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+      align-items: center;
+    }
+  }
+
+  .dt-mc-planform-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1rem;
+    border-radius: 10px;
+    background: var(--dt-bg);
+    border: 1px solid var(--dt-hairline);
+  }
+
+  .dt-mc-planform-col svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  .dt-mc-sliders {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--dt-hairline);
+  }
+
+  .dt-mc-slider-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+  }
+
+  .dt-mc-slider-head {
+    display: flex;
+    justify-content: space-between;
+    color: var(--dt-fg);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dt-mc-slider-head span:last-child {
+    color: var(--dt-muted);
+  }
+
+  .dt-mc-slider-item input[type='range'] {
+    width: 100%;
+    height: 4px;
+    accent-color: var(--dt-fg);
+    cursor: pointer;
+  }
+
+  .dt-mc-stats-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .dt-mc-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.75rem;
+  }
+
+  .dt-mc-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.65rem 0.75rem;
+    border-radius: 9px;
+    background: var(--dt-bg);
+    border: 1px solid var(--dt-hairline);
+  }
+
+  .dt-mc-stat .k {
+    font-size: 0.7rem;
+    color: var(--dt-muted);
+  }
+
+  .dt-mc-stat .v {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--dt-fg);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dt-mc-cta {
+    width: 100%;
+    padding: 0.72rem 1rem;
+    border-radius: 9px;
+    border: none;
+    background: var(--dt-cta-bg);
+    color: var(--dt-cta-fg);
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+  }
+
+  .dt-mc-cta:hover {
+    opacity: 0.86;
+  }
+
+  @media (max-width: 640px) {
+    .dt-mc-card {
+      padding: 1rem;
+    }
+
+    .dt-mc-segmented {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+    }
+
+    .dt-mc-seg-btn {
+      padding: 0.42rem 0.25rem;
+      font-size: 0.72rem;
+      text-align: center;
+    }
+
+    .dt-mc-sliders {
+      grid-template-columns: 1fr;
+      gap: 0.85rem;
+    }
+
+    .dt-mc-stat {
+      padding: 0.55rem 0.6rem;
+    }
+
+    .dt-mc-stat .v {
+      font-size: 0.84rem;
+    }
+  }
+</style>

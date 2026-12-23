@@ -29,6 +29,9 @@ services:
       JDBC_USER: postgres
       JDBC_PASSWORD: mysecretpassword
       HIBERNATE_HBM2DDL: update
+    # The pilot image treats a leftover RUNNING_PID as a live process and exits.
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["rm -f /app/sysml-v2-api-services/RUNNING_PID && exec /app/entrypoint.sh /app/sysml-v2-api-services/bin/sysml-v2-api-services"]
     ports:
       - "9000:9000"
 

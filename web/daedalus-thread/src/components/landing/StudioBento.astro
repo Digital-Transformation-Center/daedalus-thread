@@ -1,0 +1,101 @@
+---
+/**
+ * StudioBento.astro
+ * Balanced 3-column horizontal monochrome bento grid linking to the three
+ * stages of Daedalus Thread Studio, written for a general audience.
+ */
+---
+
+<div class="dt-bento-grid not-content">
+  <a href="/daedalus-thread/configurator/" class="dt-bento-card">
+    <div class="dt-bento-top">
+      <span class="dt-bento-idx">01</span>
+      <span class="dt-bento-arrow">-&gt;</span>
+    </div>
+    <h3 class="dt-bento-title">Design Your Wing</h3>
+    <p class="dt-bento-desc">
+      Pick your speed, flight time, and cargo weight to watch a custom wing take shape on a live 3D turntable.
+    </p>
+  </a>
+
+  <a href="/daedalus-thread/performance/" class="dt-bento-card">
+    <div class="dt-bento-top">
+      <span class="dt-bento-idx">02</span>
+      <span class="dt-bento-arrow">-&gt;</span>
+    </div>
+    <h3 class="dt-bento-title">Check the Balance</h3>
+    <p class="dt-bento-desc">
+      Slide the battery along the tray to see your aircraft's balance point, landing speed, and estimated flight time.
+    </p>
+  </a>
+
+  <a href="/daedalus-thread/simulator/" class="dt-bento-card">
+    <div class="dt-bento-top">
+      <span class="dt-bento-idx">03</span>
+      <span class="dt-bento-arrow">-&gt;</span>
+    </div>
+    <h3 class="dt-bento-title">Fly in 3D</h3>
+    <p class="dt-bento-desc">
+      Take your custom plane up in the browser with chase, cockpit, and ground-observer cameras using keyboard or RC radio.
+    </p>
+  </a>
+</div>
+
+<style>
+  .dt-bento-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+    margin: 1.25rem 0 2rem;
+  }
+
+  @media (min-width: 56rem) {
+    .dt-bento-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  .dt-bento-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 1.25rem 1.35rem;
+    border-radius: 14px;
+    background: var(--dt-frost-card);
+    border: 1px solid var(--dt-hairline);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    text-decoration: none;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+
+  .dt-bento-card:hover {
+    border-color: var(--dt-muted);
+    transform: translateY(-2px);
+  }
+
+  .dt-bento-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--dt-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dt-bento-title {
+    margin: 0;
+    font-size: 1.08rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--dt-fg);
+  }
+
+  .dt-bento-desc {
+    margin: 0;
+    font-size: 0.88rem;
+    line-height: 1.55;
+    color: var(--dt-muted);
+  }
+</style>

@@ -1,0 +1,122 @@
+---
+/**
+ * AmbientAirframeBackdrop.astro
+ * Single full-viewport fixed 3D HeeWing T1-S canvas plus a whisper-quiet
+ * bottom-right stage indicator pill that tracks scroll chapters 1-4.
+ */
+---
+
+<div class="dt-ambient-backdrop not-content" id="dt-ambient-airframe" aria-hidden="true">
+  <div class="dt-ambient-canvas"></div>
+
+  <div class="dt-ambient-pill">
+    <div class="dt-ambient-dots">
+      <button type="button" class="dt-ambient-dot" data-dot-stage="1" aria-label="Jump to Stage 1"></button>
+      <button type="button" class="dt-ambient-dot" data-dot-stage="2" aria-label="Jump to Stage 2"></button>
+      <button type="button" class="dt-ambient-dot" data-dot-stage="3" aria-label="Jump to Stage 3"></button>
+      <button type="button" class="dt-ambient-dot" data-dot-stage="4" aria-label="Jump to Stage 4"></button>
+    </div>
+    <span class="dt-ambient-pill-text">Baseline / 800 mm / ~38 min flight</span>
+  </div>
+</div>
+
+<script>
+  import { AmbientAirframeController } from './ambientAirframeScene';
+
+  function initAmbientAirframe() {
+    const root = document.getElementById('dt-ambient-airframe');
+    if (!root || root.dataset.initialized === 'true') return;
+    root.dataset.initialized = 'true';
+    new AmbientAirframeController(root);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initAmbientAirframe);
+  } else {
+    initAmbientAirframe();
+  }
+  document.addEventListener('astro:page-load', initAmbientAirframe);
+</script>
+
+<style>
+  .dt-ambient-backdrop {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  .dt-ambient-canvas {
+    width: 100%;
+    height: 100%;
+  }
+
+  .dt-ambient-canvas :global(canvas) {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  .dt-ambient-pill {
+    position: fixed;
+    right: 1.5rem;
+    bottom: 1.5rem;
+    z-index: 8;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7rem;
+    padding: 0.45rem 0.85rem;
+    border-radius: 999px;
+    background: var(--dt-frost-card);
+    border: 1px solid var(--dt-hairline);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    pointer-events: none;
+  }
+
+  .dt-ambient-pill.visible {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
+  .dt-ambient-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .dt-ambient-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    border: none;
+    padding: 0;
+    background: var(--dt-hairline);
+    cursor: pointer;
+    transition: width 0.2s ease, background 0.2s ease;
+  }
+
+  .dt-ambient-dot.active {
+    width: 18px;
+    background: var(--dt-fg);
+  }
+
+  .dt-ambient-pill-text {
+    font-size: 0.74rem;
+    font-weight: 500;
+    color: var(--dt-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (max-width: 720px) {
+    .dt-ambient-pill {
+      display: none;
+    }
+  }
+</style>

@@ -1,0 +1,189 @@
+---
+/**
+ * ScrollNarrative.astro
+ * Four alternating frosted-glass editorial chapters positioned over the
+ * single full-viewport 3D HeeWing T1-S backdrop, written for a general audience.
+ */
+---
+
+<section class="dt-narrative not-content" aria-label="How Daedalus Thread Works">
+  <div class="dt-narrative-row align-left" data-airframe-stage="1">
+    <article class="dt-frost-card">
+      <div class="dt-card-eyebrow">01 / Start With the Mission</div>
+      <h3>One Aircraft, Built for Any Job</h3>
+      <p>
+        Start with one proven airframe, twin motors, and a single standard battery. Need a fast scout, an everyday flyer, or a long-range glider? Change your mission goals and the wing reshapes itself around them.
+      </p>
+      <div class="dt-card-pills">
+        <span class="dt-card-pill">Fast &amp; Agile</span>
+        <span class="dt-card-pill">Everyday Utility</span>
+        <span class="dt-card-pill">Long Endurance</span>
+      </div>
+    </article>
+  </div>
+
+  <div class="dt-narrative-row align-right" data-airframe-stage="2">
+    <article class="dt-frost-card">
+      <div class="dt-card-eyebrow">02 / Smart Self-Balancing Wings</div>
+      <h3>Balanced by Design, Not Extra Weight</h3>
+      <p>
+        Normally, changing a wing's size throws off an aircraft's balance and forces builders to glue in lead weights. Daedalus Thread automatically sweeps the outer wing backward to keep it naturally balanced in flight.
+      </p>
+      <div class="dt-card-pills">
+        <span class="dt-card-pill">Self-Balancing Shape</span>
+        <span class="dt-card-pill">No Extra Weights</span>
+        <span class="dt-card-pill">Stable in Flight</span>
+      </div>
+    </article>
+  </div>
+
+  <div class="dt-narrative-row align-left" data-airframe-stage="3">
+    <article class="dt-frost-card">
+      <div class="dt-card-eyebrow">03 / Ready for Your 3D Printer</div>
+      <h3>From Design to Desktop Printer</h3>
+      <p>
+        The system automatically splits the wing into snap-together segments sized for standard desktop 3D printers, complete with internal wire channels, motor mounts, and clean print-ready parts with zero support cleanup.
+      </p>
+      <div class="dt-card-pills">
+        <span class="dt-card-pill">3D Printable</span>
+        <span class="dt-card-pill">Snap-Together Fit</span>
+        <span class="dt-card-pill">Zero Support Cleanup</span>
+      </div>
+    </article>
+  </div>
+
+  <div class="dt-narrative-row align-right" data-airframe-stage="4">
+    <article class="dt-frost-card">
+      <div class="dt-card-eyebrow">04 / Test-Fly Before You Build</div>
+      <h3>Fly Your Custom Plane in the Browser</h3>
+      <p>
+        Before printing a single part, check where your battery sits for steady flight and take your custom aircraft up in our interactive 3D flight simulator using your keyboard or a USB RC controller.
+      </p>
+      <div class="dt-card-pills">
+        <span class="dt-card-pill">Interactive 3D Flight</span>
+        <span class="dt-card-pill">Keyboard or RC Radio</span>
+        <span class="dt-card-pill">Real Flight Physics</span>
+      </div>
+      <div class="dt-card-foot">
+        <a href="/daedalus-thread/studio/" class="dt-card-cta">Try Daedalus Studio -&gt;</a>
+      </div>
+    </article>
+  </div>
+</section>
+
+<style>
+  .dt-narrative {
+    display: flex;
+    flex-direction: column;
+    gap: 1.75rem;
+    margin: 2rem 0 3.5rem;
+  }
+
+  .dt-narrative-row {
+    display: flex;
+    width: 100%;
+  }
+
+  .dt-narrative-row.align-left {
+    justify-content: flex-start;
+  }
+
+  .dt-narrative-row.align-right {
+    justify-content: flex-end;
+  }
+
+  .dt-frost-card {
+    width: 100%;
+    max-width: 470px;
+    padding: 1.65rem 1.75rem;
+    border-radius: 16px;
+    background: var(--dt-frost-card);
+    border: 1px solid var(--dt-hairline);
+    box-shadow: var(--dt-frost-shadow);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+
+  .dt-card-eyebrow {
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--dt-muted);
+  }
+
+  .dt-frost-card h3 {
+    margin: 0;
+    font-size: 1.32rem;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: var(--dt-fg);
+    line-height: 1.2;
+  }
+
+  .dt-frost-card p {
+    margin: 0;
+    font-size: 0.94rem;
+    line-height: 1.6;
+    color: var(--dt-muted);
+  }
+
+  .dt-card-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .dt-card-pill {
+    font-size: 0.75rem;
+    font-weight: 500;
+    padding: 0.25rem 0.6rem;
+    border-radius: 7px;
+    background: var(--dt-surface-2);
+    border: 1px solid var(--dt-hairline);
+    color: var(--dt-fg);
+  }
+
+  .dt-card-foot {
+    padding-top: 0.7rem;
+    border-top: 1px solid var(--dt-hairline);
+  }
+
+  .dt-card-cta {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.55rem 1rem;
+    border-radius: 8px;
+    background: var(--dt-cta-bg);
+    color: var(--dt-cta-fg) !important;
+    text-decoration: none;
+    font-size: 0.84rem;
+    font-weight: 600;
+  }
+
+  .dt-card-cta:hover {
+    opacity: 0.86;
+  }
+
+  @media (max-width: 59.99rem) {
+    .dt-frost-card {
+      padding: 1.25rem 1.3rem;
+      background: var(--dt-nav-bg);
+    }
+  }
+
+  @media (min-width: 60rem) {
+    .dt-narrative {
+      gap: 4.5rem;
+      margin: 4rem 0 5rem;
+    }
+
+    .dt-narrative-row {
+      min-height: 58vh;
+      align-items: center;
+    }
+  }
+</style>

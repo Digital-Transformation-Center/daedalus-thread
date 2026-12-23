@@ -34,6 +34,8 @@ Daedalus Thread serves as an empirical testbed for evaluating commercial and ope
 
 **Planned Digital Case Study (DCS) Reports**
 
+These reports are follow-on work after the Phase 1 open-source closeout. Phase 1 itself stays on the open-source stack: SysML v2, Python, and FreeCAD.
+
 * **DCS-01: MBSE to Parametric CAD Interoperability:** Evaluates data transfer friction when mapping SysML system requirements directly to automated CAD geometry inputs.
 * **DCS-02: Physics Middleware Sizing Optimization:** Benchmarks Python-driven aerodynamic sizing models against manual CFD and trade studies.
 * **DCS-03: Metrology Twin Validation:** Compares 3D optical scan data of LW-PLA printed wing assemblies against digital CAD envelopes to verify physical accuracy within ±1.5 mm.
